@@ -18,3 +18,31 @@ Un Issue por etapa; etiquetas roadmap, development, founder-decision, blocked. V
 
 ## Bloqueo documental
 La consulta de contexto y fuentes disponibles no recuperó el texto exacto de las ocho decisiones. Solicitar que DIRECCIÓN lo publique directamente en REBORN, con procedencia y fecha. No declarar registro completo ni liberar R-001 sobre supuestos. No se modifica el histórico.
+
+## Anexo de DIRECCIÓN — recuperación documental de las ocho decisiones (2026-12-13)
+
+### Procedencia y grado de recuperación
+
+- Propuesta: conversación AUTARKA | DIRECCIÓN, documento «AUTARKA SYSTEMS | REBORN — Dirección fundadora, arquitectura e ingeniería de sistemas agénticos», revisión del 12/12/2026, sección XX «Dictamen de dirección», apartado 34 «Decisiones que recomiendo aprobar».
+- Aprobación del fundador, 12/12/2026 (hora de México), respuesta literal conservada: «Apruebo todas las desiciones... Me gusta mucho!!». DIRECCIÓN confirmó la aprobación conjunta de las ocho decisiones en su respuesta siguiente.
+- Fuente de la formulación que sigue: síntesis de continuidad de DIRECCIÓN de la propuesta original, no transcripción literal del apartado 34. La consulta de recuperación identificó la propuesta y la aprobación, pero no devolvió los ocho enunciados íntegros ni un enlace verificable a la conversación original. No se utilizan las decisiones DEC históricas como sustituto.
+- Estado: aprobación conjunta confirmada; contenido individual recuperado de fuente secundaria, pendiente de cotejo con el texto original o ratificación explícita del fundador. Los identificadores y descripciones siguientes se recuperan de esa síntesis; no constituyen decisiones nuevas ni se certifican como texto original. El bloqueo histórico consignado arriba se conserva como antecedente.
+
+### Ocho decisiones — síntesis recuperada, no literal
+
+| ID recuperado | Contenido recuperado y alcance | Estado documental |
+|---|---|---|
+| D-001 | Separar Autarka Development (ingeniería de la plataforma) de Autarka Office (oficina de IA que realiza trabajo empresarial). | Cotejo o ratificación pendiente |
+| D-002 | Conservar Mastra 1.89.0 como base técnica de manera condicionada a la validación, no como garantía de funcionamiento ni compromiso irreversible. | Cotejo o ratificación pendiente |
+| D-003 | Adoptar GitHub Issues y Codex como núcleo del método de desarrollo, con encargos y resultados verificables. | Cotejo o ratificación pendiente |
+| D-004 | Establecer un entorno y repositorio independientes para REBORN, preservando el desarrollo histórico y reutilizando selectivamente lo acreditado. | Cotejo o ratificación pendiente |
+| D-005 | Priorizar la colaboración real Director–Mafer antes de ampliar departamentos o agentes de la oficina. | Cotejo o ratificación pendiente |
+| D-006 | Incorporar Brain y Skills mediante recuperación selectiva y controles de acceso, activación y aprendizaje gobernado; no habilitar indiscriminadamente conocimiento o competencias. | Cotejo o ratificación pendiente |
+| D-007 | Mantener el presupuesto incremental inicial autorizado en $0 MXN. | Cotejo o ratificación pendiente |
+| D-008 | Construir primero la oficina matriz de Autarka y después abordar MiAnuario como piloto. | Cotejo o ratificación pendiente |
+
+### Límites y continuidad
+
+La aprobación conjunta no autoriza por sí misma nuevas instalaciones, permisos, credenciales, inferencias externas, gastos, uso de datos reales de clientes ni modificaciones de sistemas históricos. Las autorizaciones específicas ya registradas por EXECUTION se mantienen en su alcance original. Founder Dashboard fue aprobado por separado y no se incorpora como novena decisión arquitectónica. No se acredita implementación, prueba, validación ni liberación de capacidades por este registro documental.
+
+Seguimiento: [Issue #8](https://github.com/AdolfoCampos/autarka-reborn/issues/8). Mantener abierto el bloqueo documental hasta recuperar y cotejar los enunciados originales o ratificar expresamente esta síntesis; EXECUTION deberá verificar el commit y registrar el resultado. No liberar R-001 sobre una equivalencia textual no acreditada.
