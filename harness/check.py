@@ -1,0 +1,62 @@
+"""Linux: compilar y probar con seccomp, sin heredar credenciales."""
+import ctypes as c
+import errno
+import http.client
+import json
+import os
+import shutil
+import socket
+import subprocess
+import tempfile
+
+def restrict():
+    lib = c.CDLL('libseccomp.so.2')
+    lib.seccomp_init.restype = c.c_void_p
+    ctx = c.c_void_p(lib.seccomp_init(0x7fff0000))  # SCMP_ACT_ALLOW
+    if not ctx:
+        raise RuntimeError('seccomp_init')
+    for name in (b'socket', b'connect', b'bind', b'io_uring_setup'):
+        nr = lib.seccomp_syscall_resolve_name(name)
+        if nr < 0 or lib.seccomp_rule_add(ctx, 0x50000 | errno.EPERM, nr, 0):
+            raise RuntimeError(name)
+    if lib.seccomp_load(ctx):
+        raise RuntimeError('seccomp_load')
+    for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
+        try:
+            socket.socket(family)
+        except PermissionError:
+            continue
+        raise RuntimeError('Red disponible')
+
+subprocess.run(['python3', 'verify.py'], check=True)
+with tempfile.TemporaryDirectory(dir='.') as tmp, socket.socket() as listener:
+    node = shutil.which('node')
+    env = {'HOME': os.path.abspath(tmp), 'MASTRA_TELEMETRY_DISABLED': '1',
+           'DO_NOT_TRACK': '1', 'NODE_ENV': 'test'}
+    subprocess.run([node, 'node_modules/typescript/bin/tsc', '--strict', '--skipLibCheck',
+                    '--target', 'ES2023', '--module', 'NodeNext', '--types', 'node',
+                    '--outDir', tmp, 'probe.ts'], env=env, preexec_fn=restrict,
+                   check=True, timeout=60, stdin=subprocess.DEVNULL)
+    print('Tipos y compilación OK. Seccomp deniega sockets IPv4, IPv6 y Unix.')
+    listener.bind(('127.0.0.1', 0))
+    listener.listen(1)
+    client = http.client.HTTPConnection(*listener.getsockname(), timeout=15)
+    fd = listener.fileno()
+    with subprocess.Popen([node, tmp + '/probe.js', str(fd)], env=env,
+                          pass_fds=(fd,), preexec_fn=restrict, stdin=subprocess.DEVNULL) as proc:
+        print("Loopback:", listener.getsockname())
+        listener.close()
+        try:
+            client.request('GET', '/health')
+            response = client.getresponse()
+            body = json.load(response)
+            print(response.status, body)
+            if response.status != 200 or body != {'controller':'local','mode':'diagnostico','tools':0}:
+                raise RuntimeError('Respuesta inesperada')
+            if proc.wait(timeout=10):
+                raise RuntimeError('Error de cierre')
+            print('Cierre OK')
+        finally:
+            client.close()
+            if proc.poll() is None:
+                proc.kill()
