@@ -46,3 +46,19 @@ La consulta de contexto y fuentes disponibles no recuperó el texto exacto de la
 La aprobación conjunta no autoriza por sí misma nuevas instalaciones, permisos, credenciales, inferencias externas, gastos, uso de datos reales de clientes ni modificaciones de sistemas históricos. Las autorizaciones específicas ya registradas por EXECUTION se mantienen en su alcance original. Founder Dashboard fue aprobado por separado y no se incorpora como novena decisión arquitectónica. No se acredita implementación, prueba, validación ni liberación de capacidades por este registro documental.
 
 Seguimiento: [Issue #8](https://github.com/AdolfoCampos/autarka-reborn/issues/8). Mantener abierto el bloqueo documental hasta recuperar y cotejar los enunciados originales o ratificar expresamente esta síntesis; EXECUTION deberá verificar el commit y registrar el resultado. No liberar R-001 sobre una equivalencia textual no acreditada.
+
+## Ratificación expresa del fundador — 2026-12-13 (México)
+
+**Autoridad:** Adolfo Campos, fundador de Autarka Systems. **Procedencia:** mensaje explícito en AUTARKA | DIRECCIÓN del 13/12/2026, posterior al registro de recuperación documental.
+
+Declaración literal:
+
+> Ratifico expresamente las ocho decisiones D-001 a D-008 en la formulación registrada en docs/DECISIONS.md, commit 2d209a3bf4d94a8fa75e3b918d46da3d2b9aced4. Se mantienen los límites de autorización originales. Registra esta ratificación directamente en GitHub y deja la evidencia disponible para EXECUTION.
+
+**Objeto exacto ratificado:** las ocho filas D-001 a D-008 y sus alcances, en [docs/DECISIONS.md fijado al commit 2d209a3bf4d94a8fa75e3b918d46da3d2b9aced4](https://github.com/AdolfoCampos/autarka-reborn/blob/2d209a3bf4d94a8fa75e3b918d46da3d2b9aced4/docs/DECISIONS.md), blob `10566d645cb56795dec7ce7f09e6ee984fc54cd7`. DIRECCIÓN cotejó el documento de main con esa versión antes de añadir esta ratificación: coincidencia íntegra.
+
+**Estado vigente:** D-001, D-002, D-003, D-004, D-005, D-006, D-007 y D-008: **APROBADAS Y RATIFICADAS** en dicha formulación. Este asiento posterior prevalece sobre los estados de «Cotejo o ratificación pendiente» y el bloqueo por falta de ratificación consignados en el registro precedente, que se conservan íntegros como antecedentes auditables. La formulación ratificada constituye la referencia arquitectónica oficial de REBORN; no se afirma haber recuperado literalmente el texto original del 12/12/2026.
+
+**Límites:** sin cambios respecto de los originales; $0 MXN de presupuesto incremental; preservación del histórico; ninguna nueva autorización de instalaciones, permisos, credenciales, inferencias externas, gastos o datos reales de clientes. Las autorizaciones operativas específicas previas permanecen en su alcance original. Founder Dashboard conserva su aprobación separada. Ratificar arquitectura no acredita implementación, prueba, validación ni liberación.
+
+**Seguimiento [Issue #8](https://github.com/AdolfoCampos/autarka-reborn/issues/8):** satisfecha la condición de ratificación expresa por el fundador. Queda pendiente el cotejo independiente del contenido y commit por EXECUTION, el cierre del Issue y la actualización del Dashboard y demás referencias de estado pertinentes. Este asiento no libera por sí solo R-001 ni otros encargos.
