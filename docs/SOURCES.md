@@ -1,6 +1,6 @@
 # Índice oficial de fuentes REBORN
 
-Corte 2026-12-13 (México). Estado: establecido para las fuentes identificadas; decisiones arquitectónicas completas pendientes de recuperación.
+Corte 2026-12-13 (México). Estado: establecido para las fuentes identificadas; ocho decisiones arquitectónicas ratificadas el 2026-12-13 y cotejadas por EXECUTION.
 
 | Fuente | Función | Estado |
 |---|---|---|
@@ -20,4 +20,4 @@ Referencias consultadas directamente durante el arranque; sus autorizaciones, hi
 
 ## Documentos de gobernanza
 - [Protocolo de continuidad](CONTINUITY.md).
-- [Registro inicial de decisiones](DECISIONS.md).
+- [Registro de decisiones vigente](DECISIONS.md), ratificación registrada en commit [`b8da69a`](https://github.com/AdolfoCampos/autarka-reborn/commit/b8da69a855d8c51d7945e950e42daffc2b401227).
