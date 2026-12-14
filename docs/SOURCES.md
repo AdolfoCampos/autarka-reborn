@@ -21,3 +21,5 @@ Referencias consultadas directamente durante el arranque; sus autorizaciones, hi
 ## Documentos de gobernanza
 - [Protocolo de continuidad](CONTINUITY.md).
 - [Registro de decisiones vigente](DECISIONS.md), ratificación registrada en commit [`b8da69a`](https://github.com/AdolfoCampos/autarka-reborn/commit/b8da69a855d8c51d7945e950e42daffc2b401227).
+
+- [Límites y coste de proveedores](PROVIDER-LIMITS.md): observaciones fechadas de Groq y controles de vigencia; no constituyen autorización de inferencia.
