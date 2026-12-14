@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 
 export const profile = Object.freeze({ gap: 65000, call: 30000, global: 180000 })
 type Options = {
+  calibration?: boolean
   native?: { gap: number, call: number, global: number }
   permit?: { db: DatabaseSync, id: string }
 }
@@ -212,6 +213,10 @@ export class OfflineTrial {
         const { raw, text, input, output, total } = await readStream(response, signal)
         this.#arm()
         signal.throwIfAborted()
+        if (this.options.calibration) {
+          check(input === tokens, 'discrepancia de calibración')
+          check(this.#metrics.reduce((sum, m) => sum + m.total, total) <= 3072, 'uso acumulado')
+        }
         this.#metrics.push({ input, output, total })
         this.#history = [...messages, { role: 'assistant', content: text }]
         this.#deadline = this.#limits.global

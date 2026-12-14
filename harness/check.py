@@ -7,6 +7,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 
 def restrict():
@@ -28,16 +29,43 @@ def restrict():
             continue
         raise RuntimeError('Red disponible')
 
-subprocess.run(['python3', 'verify.py'], check=True)
+focused = sys.argv[1:] == ['--calibration']
+if not focused:
+    subprocess.run(['python3', 'verify.py'], check=True)
 with tempfile.TemporaryDirectory(dir='.') as tmp, socket.socket() as listener:
     node = shutil.which('node')
     env = {'HOME': os.path.abspath(tmp), 'MASTRA_TELEMETRY_DISABLED': '1',
            'DO_NOT_TRACK': '1', 'NODE_ENV': 'test'}
+    sources = ['calibration.ts', 'native.ts']
+    if not focused:
+        sources.extend(['probe.ts', 'session.ts', 'offline.ts', 'restart.ts'])
     subprocess.run([node, 'node_modules/typescript/bin/tsc', '--strict', '--skipLibCheck',
                     '--target', 'ES2023', '--module', 'NodeNext', '--types', 'node',
-                    '--outDir', tmp, 'probe.ts', 'session.ts', 'offline.ts', 'restart.ts'], env=env, preexec_fn=restrict,
+                    '--outDir', tmp, *sources], env=env, preexec_fn=restrict,
                    check=True, timeout=60, stdin=subprocess.DEVNULL)
     print('Tipos y compilación OK. Seccomp deniega sockets IPv4, IPv6 y Unix.')
+    calibration = [node, tmp + '/calibration.js']
+    subprocess.run([*calibration, 'negative'], env=env, preexec_fn=restrict,
+                   check=True, timeout=15, stdin=subprocess.DEVNULL)
+    for mode in ['success', '429']:
+        with subprocess.Popen([*calibration, mode], env=env, preexec_fn=restrict,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as broker:
+            try:
+                with subprocess.Popen([*calibration, 'agent', mode], env=env, preexec_fn=restrict,
+                                      stdin=broker.stdout, stdout=broker.stdin) as agent:
+                    broker.stdin.close()
+                    broker.stdout.close()
+                    try:
+                        if agent.wait(timeout=30) or broker.wait(timeout=5):
+                            raise RuntimeError('Calibración fallida')
+                    finally:
+                        if agent.poll() is None:
+                            agent.kill()
+            finally:
+                if broker.poll() is None:
+                    broker.kill()
+    if focused:
+        sys.exit(0)
     subprocess.run([node, tmp + '/session.js'], env=env, preexec_fn=restrict,
                    check=True, timeout=30, stdin=subprocess.DEVNULL)
     for script, phase, expected in [('restart', 'seed', 0), ('offline', 'test', 0),
