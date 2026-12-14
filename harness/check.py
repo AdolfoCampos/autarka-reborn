@@ -35,10 +35,12 @@ with tempfile.TemporaryDirectory(dir='.') as tmp, socket.socket() as listener:
            'DO_NOT_TRACK': '1', 'NODE_ENV': 'test'}
     subprocess.run([node, 'node_modules/typescript/bin/tsc', '--strict', '--skipLibCheck',
                     '--target', 'ES2023', '--module', 'NodeNext', '--types', 'node',
-                    '--outDir', tmp, 'probe.ts', 'session.ts'], env=env, preexec_fn=restrict,
+                    '--outDir', tmp, 'probe.ts', 'session.ts', 'offline.ts'], env=env, preexec_fn=restrict,
                    check=True, timeout=60, stdin=subprocess.DEVNULL)
     print('Tipos y compilación OK. Seccomp deniega sockets IPv4, IPv6 y Unix.')
     subprocess.run([node, tmp + '/session.js'], env=env, preexec_fn=restrict,
+                   check=True, timeout=30, stdin=subprocess.DEVNULL)
+    subprocess.run([node, tmp + '/offline.js'], env=env, preexec_fn=restrict,
                    check=True, timeout=30, stdin=subprocess.DEVNULL)
     listener.bind(('127.0.0.1', 0))
     listener.listen(1)
