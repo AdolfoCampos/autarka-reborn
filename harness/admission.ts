@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 
 export const profile = Object.freeze({ gap: 65000, call: 30000, global: 180000 })
 type Options = {
+  calibration?: boolean
   native?: { gap: number, call: number, global: number }
   permit?: { db: DatabaseSync, id: string }
 }
@@ -38,8 +39,15 @@ async function send(transport: Transport, signal: AbortSignal) {
   }
 }
 
+// Solo cifras y estados locales. Nunca copiar aquí objetos del proveedor.
+type Metric = {
+  bytes: number, estimate: number, reserved: number, http: number | null,
+  status: 'STOP' | 'OK', input: number | null, output: number | null,
+  total: number | null, reasoning: number | null, difference: number | null,
+}
+
 // Subconjunto SSE deliberadamente estricto. Validar antes de entregar al SDK.
-async function readStream(response: Response, signal: AbortSignal) {
+async function readStream(response: Response, signal: AbortSignal, metric: Metric) {
   check(!response.redirected && response.status === 200 && response.body &&
     response.headers.get('content-type') === 'text/event-stream', 'respuesta')
   const reader = response.body.getReader()
@@ -62,7 +70,8 @@ async function readStream(response: Response, signal: AbortSignal) {
   }
 
   const frames = raw.trim().split(/\r?\n\r?\n/)
-  check(frames.pop() === 'data: [DONE]', 'desconexión')
+  const complete = frames.at(-1) === 'data: [DONE]'
+  if (complete) frames.pop()
   let text = ''
   let usage
   for (const frame of frames) {
@@ -81,17 +90,20 @@ async function readStream(response: Response, signal: AbortSignal) {
       check(!data.x_groq, 'uso anticipado')
       continue
     }
-    check(choice.finish_reason === 'stop', 'truncamiento')
     usage = data.x_groq?.usage
     check(usage, 'sin uso')
+    const { prompt_tokens: input, completion_tokens: output, total_tokens: total } = usage
+    const reasoning = usage.completion_tokens_details?.reasoning_tokens ?? null
+    check([input, output, total].every(Number.isSafeInteger) &&
+      input > 0 && output > 0 && total === input + output &&
+      (reasoning === null || (Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= output)), 'uso')
+    // Una medición coherente sigue siendo evidencia aunque exceda el presupuesto.
+    Object.assign(metric, { input, output, total, reasoning, difference: input - metric.estimate })
+    check(choice.finish_reason === 'stop', 'truncamiento')
+    check(input <= 1024 && output <= 512, 'límites')
   }
-  check(text && usage, 'incompleto')
-  const { prompt_tokens: input, completion_tokens: output, total_tokens: total } = usage
-  const reasoning = usage.completion_tokens_details?.reasoning_tokens ?? 0
-  check([input, output, total, reasoning].every(Number.isSafeInteger) &&
-    input > 0 && input <= 1024 && output > 0 && output <= 512 &&
-    reasoning >= 0 && reasoning <= output && total === input + output, 'uso')
-  return { raw, text, input, output, total }
+  check(complete && text && usage, 'incompleto')
+  return { raw, text }
 }
 
 // Reloj virtual para las regresiones de #17 o monotónico nativo con plazos en ms.
@@ -109,7 +121,7 @@ export class OfflineTrial {
   #history: Message[] = []
   #reserved = 0
   #starts: number[] = []
-  #metrics: { input: number, output: number, total: number }[] = []
+  #metrics: Metric[] = []
   get starts() { return [...this.#starts] }
   get reserved() { return this.#reserved }
   get metrics() { return structuredClone(this.#metrics) }
@@ -207,15 +219,27 @@ export class OfflineTrial {
         this.#arm()
         signal.throwIfAborted()
         this.#starts.push(start)
+        const metric: Metric = {
+          bytes: Buffer.byteLength(JSON.stringify(messages)), estimate: tokens,
+          reserved: this.#reserved, http: null, status: 'STOP',
+          input: null, output: null, total: null, reasoning: null, difference: null,
+        }
+        this.#metrics.push(metric)
         const response = await send(this.transport, signal)
         signal.throwIfAborted()
-        const { raw, text, input, output, total } = await readStream(response, signal)
+        metric.http = response.status
+        const { raw, text } = await readStream(response, signal, metric)
         this.#arm()
         signal.throwIfAborted()
-        this.#metrics.push({ input, output, total })
+        if (this.options.calibration) {
+          check(metric.difference === 0, 'discrepancia de calibración')
+          check(this.#metrics.reduce((sum, m) => sum + (m.total ?? Infinity), 0) <= 3072, 'uso acumulado')
+        }
         this.#history = [...messages, { role: 'assistant', content: text }]
         this.#deadline = this.#limits.global
         this.#arm()
+        signal.throwIfAborted()
+        metric.status = 'OK'
         this.#busy = false
         return new Response(raw, { headers: { 'content-type': 'text/event-stream' } })
       } finally {
