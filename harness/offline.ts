@@ -1,28 +1,32 @@
 import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
-import { OfflineTrial, modelId, fixture, target } from './admission.js'
+import { DatabaseSync } from 'node:sqlite'
+import { join } from 'node:path'
+import { profile, OfflineTrial, modelId, fixture, target } from './admission.js'
 
 const usage = { prompt_tokens: 400, completion_tokens: 10, total_tokens: 410 }
 const headers = { 'content-type': 'text/event-stream' }
 function stream(text: string, metrics: unknown = usage, finish = 'stop') {
-  const frame = {
-    model: modelId, choices: [{ index: 0, delta: { content: text }, finish_reason: finish }],
-    x_groq: { usage: metrics },
-  }
-  return new Response('data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n', { headers })
+  const part = (delta: object, finish_reason: string | null, extra = {}) =>
+    'data: ' + JSON.stringify({ model: modelId, choices: [{ index: 0, delta, finish_reason }], ...extra }) + '\n\n'
+  const data = part({ role: 'assistant' }, null) + part({ content: text }, null) +
+    part({}, finish, { x_groq: { usage: metrics } }) + 'data: [DONE]\n\n'
+  return new Response(data, { headers })
 }
 
 // Inyectar antes de cargar Core. No se conserva el fetch original.
 let calls = 0
 let attempts = 0
-const trial = new OfflineTrial(() => stream('respuesta' + ++calls), () => 400)
+const db = new DatabaseSync(join(process.env.HOME!, 'trial.sqlite'))
+const trial = new OfflineTrial(() => stream('respuesta' + ++calls), () => 400,
+  3072, { permit: { db, id: 'native' } })
 // Otro escenario, con presupuesto propio y una respuesta 429 sintética.
 let rejectedCalls = 0
 let rejectedAttempts = 0
 const limited = new OfflineTrial(() => {
   rejectedCalls++
   return new Response(null, { status: 429, headers: { 'Retry-After': '1' } })
-}, () => 400)
+}, () => 400, 3072, { native: profile })
 let testingLimit = false
 globalThis.fetch = (url, init) => {
   if (testingLimit) {
@@ -99,6 +103,7 @@ try {
   await local.destroy()
   await mastra.shutdown()
 }
+db.close()
 assert.equal(rejectedCalls, 1)
 assert.equal(rejectedAttempts, 1)
 assert.equal(limited.reserved, 1536)
@@ -234,3 +239,66 @@ for (const action of ['cancelar', 'solicitud', 'global']) {
   assert.ok(cancelled)
 }
 console.log('STOP terminal: límites, destino, concurrencia, auxiliares, 429, uso, SSE, cancelación y plazos OK.')
+
+// Costes de fixture, nunca una estimación del tokenizador del proveedor.
+const unicode = [{ role: 'system', content: 'síntesis 🧪' }, { role: 'user', content: '東京' }]
+const costs = new Map([['síntesis 🧪', 512], ['東京', 512], ['ok', 1], ['dos', 1]])
+sends = 0
+const boundary = new OfflineTrial(() => {
+  sends++
+  return stream('ok', { ...usage, completion_tokens_details: { reasoning_tokens: 7 } })
+}, messages => messages.reduce((sum, m) => sum + costs.get(m.content)!, 0))
+boundary.authorizeTurn('東京')
+await boundary.fetch(target, request({ messages: unicode }))
+assert.equal(boundary.metrics[0].output, 10)
+boundary.advance(65000)
+boundary.authorizeTurn('dos')
+await reject(boundary, 1, request({ messages: [...unicode,
+  { role: 'assistant', content: 'ok' }, { role: 'user', content: 'dos' }] }))
+await reject(scenario(() => new Response('data: {"error":{"message":"fixture"}}\n\ndata: [DONE]\n\n',
+  { headers })), 1)
+console.log('Conteo sintético: sistema y Unicode 1024 admitidos, historial 1026 rechazado antes del envío.')
+
+assert.deepEqual(profile, { gap: 65000, call: 30000, global: 180000 })
+for (const globalFirst of [false, true]) {
+  const native = { gap: 10, call: globalFirst ? 1000 : 40, global: globalFirst ? 40 : 1000 }
+  for (const reading of [false, true]) {
+    sends = 0
+    let interrupted = false
+    const start = performance.now()
+    const timed = new OfflineTrial(signal => {
+      sends++
+      if (reading) return new Response(new ReadableStream({
+        cancel() { interrupted = true },
+      }), { headers })
+      signal.addEventListener('abort', () => { interrupted = true }, { once: true })
+      return new Promise<Response>(() => {})
+    }, () => 400, 3072, { native })
+    timed.authorizeTurn('uno')
+    await reject(timed, 1)
+    const elapsed = performance.now() - start
+    assert.ok(interrupted && elapsed >= 40 && elapsed < 1000)
+  }
+}
+sends = 0
+const waiting = new OfflineTrial(() => { sends++; return stream('ok') },
+  () => 400, 3072, { native: { gap: 65, call: 1000, global: 40 } })
+waiting.authorizeTurn('uno')
+await waiting.fetch(target, request())
+await new Promise(resolve => setTimeout(resolve, 80))
+assert.ok(waiting.stopped)
+await reject(waiting, 1, second)
+console.log('Reloj monotónico: 40 ms por llamada/global en transporte, lectura y espera. Perfil fijo verificado.')
+
+const spaced = new OfflineTrial(() => stream('ok'), () => 400,
+  3072, { native: { gap: 20, call: 1000, global: 2000 } })
+try {
+  spaced.authorizeTurn('uno')
+  await spaced.fetch(target, request())
+  await new Promise(resolve => setTimeout(resolve, 30))
+  spaced.authorizeTurn('dos')
+  await spaced.fetch(target, second)
+  assert.ok(spaced.starts[1] - spaced.starts[0] >= 20)
+} finally {
+  spaced.cancel()
+}
