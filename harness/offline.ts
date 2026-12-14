@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { OfflineTrial, modelId, fixture, target } from './admission.js'
 
 const usage = { prompt_tokens: 400, completion_tokens: 10, total_tokens: 410 }
@@ -122,7 +123,7 @@ const second = request({ messages: [...initial, { role: 'assistant', content: 'o
   { role: 'user', content: 'dos' }] })
 
 let sends = 0
-function scenario(reply = () => stream('ok'), tokens = 1024, ceiling = 3072) {
+function scenario(reply: () => Response | Promise<Response> = () => stream('ok'), tokens = 1024, ceiling = 3072) {
   sends = 0
   const test = new OfflineTrial(() => {
     sends++
@@ -176,6 +177,39 @@ for (const [delay, ceiling] of [[64999, 3072], [65000, 3071], [180000, 3072]]) {
 const cancelled = scenario()
 cancelled.cancel()
 await reject(cancelled, 0)
+// La cancelación ocurre antes de que el transporte devuelva el control.
+// El STOP debe llegar en las microtareas, sin depender del timeout del proceso.
+const unhandled: unknown[] = []
+const record = (reason: unknown) => { unhandled.push(reason) }
+process.on('unhandledRejection', record)
+try {
+  for (const disconnect of [false, true]) {
+    const test = scenario(() => {
+      test.cancel()
+      if (disconnect) throw new Error('desconexión tras cancelar')
+      return new Promise<Response>(() => {})
+    })
+    const completed = reject(test, 1).then(() => true)
+    const nextTurn = new Promise<false>(resolve => setImmediate(resolve, false))
+    assert.equal(await Promise.race([completed, nextTurn]), true, 'STOP pendiente tras cancelar')
+    await nextTurn
+    assert.equal(unhandled.length, 0)
+  }
+} finally {
+  process.off('unhandledRejection', record)
+}
+console.log('Cancelación síncrona: STOP inmediato, una entrega, 1536 retenidos, sin rechazos no manejados.')
+
+// En éxito no hay abort que retire automáticamente un listener de un solo uso.
+const signals: AbortSignal[] = []
+const success = new OfflineTrial(signal => {
+  signals.push(signal)
+  return stream('ok')
+}, () => 400)
+success.authorizeTurn('uno')
+await success.fetch(target, request())
+assert.equal(getEventListeners(signals[0], 'abort').length, 0)
+
 const auxiliary = scenario()
 await auxiliary.fetch(target, request())
 auxiliary.advance(65000)

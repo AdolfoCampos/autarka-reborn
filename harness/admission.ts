@@ -14,6 +14,22 @@ function exactKeys(value: object, names: string[]) {
   return Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name))
 }
 
+async function send(transport: Transport, signal: AbortSignal) {
+  let onAbort: (() => void) | undefined
+  try {
+    return await new Promise<Response>((resolve, reject) => {
+      onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+      signal.throwIfAborted()
+      // El ejecutor captura el throw síncrono. Mantener el rechazo por
+      // cancelación disponible hasta que el transporte termine.
+      Promise.resolve(transport(signal)).then(resolve, reject)
+    })
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort)
+  }
+}
+
 // Subconjunto SSE deliberadamente estricto. Validar antes de entregar al SDK.
 async function readStream(response: Response, signal: AbortSignal) {
   check(!response.redirected && response.status === 200 && response.body &&
@@ -136,11 +152,7 @@ export class OfflineTrial {
       this.#starts.push(this.#now)
       this.#deadline = Math.min(180000, this.#now + 30000)
       try {
-        const pending = this.transport(signal)
-        const stopped = new Promise<never>((_, reject) => {
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-        })
-        const response = await Promise.race([pending, stopped])
+        const response = await send(this.transport, signal)
         signal.throwIfAborted()
         const { raw, text, input, output, total } = await readStream(response, signal)
         signal.throwIfAborted()
