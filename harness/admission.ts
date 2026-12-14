@@ -1,3 +1,11 @@
+import type { DatabaseSync } from 'node:sqlite'
+
+export const profile = Object.freeze({ gap: 65000, call: 30000, global: 180000 })
+type Options = {
+  native?: { gap: number, call: number, global: number }
+  permit?: { db: DatabaseSync, id: string }
+}
+
 // Exclusivo del proceso de prueba. Nunca delegar en fetch ni aceptar una clave real.
 export const target = 'https://api.groq.com/openai/v1/chat/completions'
 export const modelId = 'openai/gpt-oss-120b'
@@ -63,9 +71,12 @@ async function readStream(response: Response, signal: AbortSignal) {
     check(data.model === modelId && !data.error && Array.isArray(data.choices) &&
       data.choices.length === 1, 'modelo de respuesta')
     const choice = data.choices[0]
-    check(choice.index === 0 && typeof choice.delta.content === 'string' &&
-      exactKeys(choice.delta, ['content']), 'delta')
-    text += choice.delta.content
+    const delta = choice.delta
+    check(choice.index === 0 && delta && typeof delta === 'object' && !Array.isArray(delta) &&
+      Object.keys(delta).every(k => k === 'content' || k === 'role') &&
+      (delta.role === undefined || delta.role === 'assistant') &&
+      (delta.content == null || typeof delta.content === 'string'), 'delta')
+    text += delta.content ?? ''
     if (choice.finish_reason == null) {
       check(!data.x_groq, 'uso anticipado')
       continue
@@ -83,11 +94,15 @@ async function readStream(response: Response, signal: AbortSignal) {
   return { raw, text, input, output, total }
 }
 
-// Un objeto por escenario sintético. Reloj virtual en ms desde la autorización.
+// Reloj virtual para las regresiones de #17 o monotónico nativo con plazos en ms.
 // La espera entre turnos se contabiliza incluso cuando no hay solicitud activa.
 export class OfflineTrial {
-  #now = 0
-  #deadline = 180000
+  #virtual = 0
+  #origin = performance.now()
+  #timer?: NodeJS.Timeout
+  #deadline: number
+  #limits: NonNullable<Options['native']>
+  get #now() { return this.options.native ? performance.now() - this.#origin : this.#virtual }
   #abort = new AbortController()
   #busy = false
   #permit = ''
@@ -102,13 +117,48 @@ export class OfflineTrial {
 
   constructor(private transport: Transport,
               private simulatedCount: (messages: Message[]) => number,
-              private ceiling = 3072) {}
+              private ceiling = 3072, private options: Options = {}) {
+    this.#limits = options.native ?? profile
+    this.#deadline = this.#limits.global
+    this.#arm()
+  }
 
-  cancel = () => this.#abort.abort(new Error('STOP'))
+  #arm = () => {
+    clearTimeout(this.#timer)
+    const remaining = this.#deadline - this.#now
+    if (remaining <= 0) this.cancel()
+    else if (this.options.native && !this.stopped)
+      this.#timer = setTimeout(this.#arm, Math.ceil(remaining))
+  }
+
+  cancel = () => {
+    if (this.stopped) return
+    clearTimeout(this.#timer)
+    this.#abort.abort(new Error('STOP'))
+    const permit = this.options.permit
+    if (permit && this.#reserved) {
+      permit.db.prepare("UPDATE trials SET state='closed' WHERE id=? AND state='spent'").run(permit.id)
+    }
+  }
+
+  #reserve() {
+    const permit = this.options.permit
+    if (permit) {
+      // Un solo UPDATE en autocommit. Solo el objeto que ganó el primer
+      // intento tiene la reserva local necesaria para el segundo.
+      check(!permit.db.isTransaction, 'se requiere autocommit')
+      const result = permit.db.prepare(`
+        UPDATE trials SET state='spent', reserved=reserved+1536
+        WHERE id=? AND state=? AND reserved=? AND reserved<3072
+      `).run(permit.id, this.#reserved ? 'spent' : 'ready', this.#reserved)
+      check(result.changes === 1, 'permiso consumido o ausente')
+    }
+    this.#reserved += 1536
+  }
 
   advance(ms: number) {
-    check(Number.isSafeInteger(ms) && ms >= 0, 'reloj')
-    this.#now += ms
+    check(!this.options.native && Number.isSafeInteger(ms) && ms >= 0, 'reloj')
+    this.#virtual += ms
     if (this.#now >= this.#deadline) this.cancel()
   }
 
@@ -126,7 +176,7 @@ export class OfflineTrial {
       const content = this.#permit
       this.#permit = ''
       this.#busy = true
-      check(this.#now - (this.#starts.at(-1) ?? -65000) >= 65000, 'ritmo')
+      check(!this.#starts.length || this.#now - this.#starts.at(-1)! >= this.#limits.gap, 'ritmo')
       check(url === target && init?.method === 'POST' &&
         (init.redirect ?? 'error') === 'error' && typeof init.body === 'string', 'destino')
       const headers = new Headers(init.headers)
@@ -148,17 +198,24 @@ export class OfflineTrial {
       check(this.#reserved + 1536 <= Math.min(3072, this.ceiling), 'acumulado')
       init.signal?.throwIfAborted()
       init.signal?.addEventListener('abort', this.cancel, { once: true })
-      this.#reserved += 1536
-      this.#starts.push(this.#now)
-      this.#deadline = Math.min(180000, this.#now + 30000)
       try {
+        this.#arm()
+        signal.throwIfAborted()
+        this.#reserve()
+        const start = this.#now
+        this.#deadline = Math.min(this.#limits.global, start + this.#limits.call)
+        this.#arm()
+        signal.throwIfAborted()
+        this.#starts.push(start)
         const response = await send(this.transport, signal)
         signal.throwIfAborted()
         const { raw, text, input, output, total } = await readStream(response, signal)
+        this.#arm()
         signal.throwIfAborted()
         this.#metrics.push({ input, output, total })
         this.#history = [...messages, { role: 'assistant', content: text }]
-        this.#deadline = 180000
+        this.#deadline = this.#limits.global
+        this.#arm()
         this.#busy = false
         return new Response(raw, { headers: { 'content-type': 'text/event-stream' } })
       } finally {
