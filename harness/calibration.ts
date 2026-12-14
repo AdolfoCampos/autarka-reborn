@@ -1,5 +1,6 @@
 // Exclusivamente offline. Ningún proceso dispone de un transporte conectado.
 import assert from 'node:assert/strict'
+import { isDeepStrictEqual } from 'node:util'
 import { Readable } from 'node:stream'
 import { checkServerIdentity, type PeerCertificate } from 'node:tls'
 import { connect } from 'node:net'
@@ -117,9 +118,10 @@ async function broker(mode: string) {
       write(JSON.stringify(await accept(line)), maxReply)
     }
     assert.equal(calls, 2)
-    console.error('Calibración sintética: bytes, estimación, uso total por turno',
-      trial.metrics.map(m => [m.input - 512, m.input, m.total]))
   } finally {
+    console.error('Calibración sintética', JSON.stringify({
+      stopped: trial.stopped, reserved: trial.reserved, attempts: trial.metrics,
+    }))
     trial.cancel()
     db.close()
   }
@@ -227,9 +229,28 @@ async function negatives() {
   assert.equal(mismatch.trial.starts.length, 1)
 
   const missing = { model: modelId, choices: [{ index: 0, delta: { content: 'x' }, finish_reason: 'stop' }] }
+  // Exigir el esquema completo sin volcar la respuesta ante un fallo.
+  for (const [http, input] of [[200, 587], [200, 589], [200, 1025], [429, null], [200, null]] as const) {
+    let calls = 0
+    const gate = intermediary(() => {
+      calls++
+      if (http === 429) return new Response(null, { status: 429 })
+      if (input === null) return new Response('data: ' + JSON.stringify(missing) + '\n\ndata: [DONE]\n\n', { headers })
+      return synthetic(input)
+    })
+    await assert.rejects(gate.accept(line), /STOP/)
+    await assert.rejects(gate.accept(line), /STOP/)
+    assert.ok(gate.trial.stopped && calls === 1 && gate.trial.reserved === 1536)
+    const known = input !== null
+    const expected = {
+      bytes: 76, estimate: 588, reserved: 1536, http, status: 'STOP',
+      input, output: known ? 512 : null, total: known ? input + 512 : null,
+      reasoning: known ? 500 : null, difference: known ? input - 588 : null,
+    }
+    assert.ok(isDeepStrictEqual(gate.trial.metrics, [expected]), 'evidencia STOP incompleta')
+    console.error('STOP sintético sin reenvío', JSON.stringify(gate.trial.metrics[0]))
+  }
   for (const response of [
-    () => new Response('data: ' + JSON.stringify(missing) + '\n\ndata: [DONE]\n\n', { headers }),
-    () => synthetic(587), () => synthetic(589), () => synthetic(1025),
     () => synthetic(588, 'x', 513), () => synthetic(588, 'x', 512, 513),
     () => new Response(null, { status: 307, headers: { location: target } }),
     () => new Response('data: {"error":{}}\n\ndata: [DONE]\n\n', { headers }),
