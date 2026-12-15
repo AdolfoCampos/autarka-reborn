@@ -315,11 +315,11 @@ El operador completó [A2](https://github.com/AdolfoCampos/autarka-reborn/issues
 
 La entrada por /dev/tty admite 16 a 256 caracteres ASCII de token, sin eco. No usar argv, entorno, archivos, chat ni captura de portapapeles. Supervisor y broker limpian buffers y cierran el canal antes de procesar mensajes. No se garantiza borrado físico de strings o copias del runtime. Revocar manualmente de inmediato en el portal NVIDIA incluso ante STOP, comprobar revocación y conciliar métricas con actividad y coste accesibles. Registrar limitaciones sin publicar secretos ni contenido. No repetir el envío. R-002 sigue pendiente.
 
-### A3 · Ensayo 003, solo preparación
+### B3 · Ensayo 003, preparación cerrada
 
-[Encargo A3](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7745633611). Los permisos 001 y 002 siguen cerrados. Preservar íntegros ambos directorios. El supervisor y el receptor bloquean la ejecución hasta que B3 vincule la huella original. No generar clave.
+El operador completó [A3](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7745633611) en WSL. [B3](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7745911151) vincula exclusivamente `8e3a4c45e2574591881d7dc251aac721` y el SHA-256 original de reference en el supervisor y el receptor. Los permisos 001 y 002 siguen cerrados. Preservar ambos directorios y no regenerar ningún permiso.
 
-Tras revisión e integración por EXECUTION, el operador WSL ejecutará una sola vez desde harness `python3 -Bu check.py --transport-prepare` con el pin local, usuario ordinario y checkout limpio. Solo se admite `8e3a4c45e2574591881d7dc251aac721` en `~/reborn-8e3a4c45`. En la misma intervención, cotejar en solo lectura el ID y SHA-256 de los bytes originales de reference, directorios 0700, archivos 0600, fila SQLite `ready/0/null/null` y ausencia de attempt y result. Ante fallo, preservar el estado sin regenerarlo.
+Tras revisión e integración por EXECUTION, cotejar en solo lectura `~/reborn-8e3a4c45` contra el ID y la huella de B3, directorios 0700, archivos 0600, fila SQLite `ready/0/null/null` y ausencia de attempt y result. Detenerse ante cualquier discrepancia. El ensayo único sigue pendiente.
 
 ### Validación SSE single y diagnóstico offline
 

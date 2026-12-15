@@ -11,9 +11,10 @@ function requireValid(ok: unknown): asserts ok {
   if (!ok) throw new Error('STOP')
 }
 
-// A3 (#20, 7745633611). Sin referencia aprobada para ejecución.
-export function checkApproval(_id: unknown, _digest: string): never {
-  throw new Error('STOP')
+// B3 · Par fijado externamente en #20, comentario 7745911151.
+export function checkApproval(id: unknown, digest: string) {
+  requireValid(id === '8e3a4c45e2574591881d7dc251aac721' &&
+    digest === '1725f5f82a22ffc36916aabf8099004ba40e2f0742ab0200e4e3629a35d2d7ab')
 }
 
 export function connected(mode?: string, reference?: string): Ticket {
