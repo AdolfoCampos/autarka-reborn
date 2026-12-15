@@ -217,3 +217,53 @@ El padre usa waitpid para el PID exacto. Exige terminación normal con el códig
 Tras los controles de archivos, antes del execve de Node o del fallo de arranque deliberado, la guarda repite la inspección estricta de los tres pipes y de todos los demás FD. Ambas inspecciones comprueban también la ausencia de ctypes y _ctypes en el intérprete padre. Revisar las dos líneas `FD ok` y `FD final ok` o el STOP correspondiente. El uso de ctypes por check.py para instalar seccomp ocurre en un intérprete distinto.
 
 Desde harness, `python3 -Bu check.py --diagnostics` añade la denegación de unshare al filtro de esa prueba y ejecuta las cuatro llamadas reales. En los ensayos de la sonda se sustituyen el contexto y los montajes propios de WSL por datos de prueba. El hijo abre un archivo heredable para simular un recurso interno. Se verifica la recolección, se comprueban los módulos del padre y se hace execve real de un receptor Python que exige solo tres pipes. También se provocan errores de creación, espera y limpieza, señal, timeout, resultado inválido y FD extra antes o después del hijo. `python3 -Bu check.py --dynamic-check` prueba por separado el agente y el broker reales con respuestas sintéticas. La integración en WSL queda pendiente de revisión y del mismo comando local. Si el entorno impide el fork o alguna comprobación, detenerse y comunicar el diagnóstico a EXECUTION sin relajar filtros.
+
+## R-001.5 · Preparación offline de un solo intento NVIDIA NIM
+
+[Autorización y criterios 7732184581](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7732184581) · [Dictamen de DIRECCIÓN](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7732067495). **El envío real permanece bloqueado.** Ningún modo acepta claves reales ni realiza DNS externo, handshake con NVIDIA o inferencias. No se deriva autorización del entorno, de una prueba histórica ni de la presencia de SQLite.
+
+### Reproducción focal
+
+Desde la raíz en Cloud, con el grafo existente, usuario ordinario y OpenSSL del sistema:
+
+```sh
+cd harness
+python3 -B verify.py
+python3 -Bu check.py --single-check
+```
+
+En WSL tras revisión, comprobar primero las capacidades por lectura desde harness. Los comandos no cambian configuración.
+
+```sh
+cat /proc/1/comm
+/usr/bin/systemd-run --version
+/usr/bin/openssl version
+python3 -B -c 'import ctypes, socket, ssl, sqlite3; ctypes.CDLL("libseccomp.so.2"); print(ssl.OPENSSL_VERSION, sqlite3.sqlite_version)'
+sha256sum "$(command -v node)"
+python3 -Bu check.py --single-wsl-check
+```
+
+La última línea ejecuta solo pruebas offline con el pin local, sin sudo. Requiere PID 1 systemd 259 y el checkout bajo /home como en el preflight anterior. Si falta una capacidad o difiere una huella, STOP. El modo comprueba la construcción de la unidad single sin iniciarla. No repetir las baterías completas de #23 o #28. La nueva unidad con el agente de un turno y el nuevo canal aún requiere validación local acotada tras revisión.
+
+### Qué se ejecuta y qué se conserva
+
+- El agente Mastra usa el adaptador y los pipes de #23. El SDK solo ve la credencial ficticia histórica. Se intercepta fetch antes de importar Mastra. El agente envía exactamente un turno y comprueba que el texto recibido por eventos del SDK coincide con el texto validado completo, conservando el hilo. El resultado del broker por sí solo no acredita esa entrega. Los escenarios de prueba independientes tienen identidades diferentes.
+- El broker de single.ts recibe solo la línea del SDK (768 bytes). Exige JSON canónico sin duplicados, esquema cerrado, sistema «Ensayo local», usuario «uno», hasta 512 bytes de mensajes y nvidia/nemotron-3.5-lightning-30b-a3b. Construye los bytes HTTP/1.1 para POST /v1/chat/completions con host y SNI integrate.api.nvidia.com, puerto 443, stream=true, max_tokens=512, reasoning_budget=128 y chat_template_kwargs.enable_thinking=false. Se entregan únicamente a un transporte inyectado de prueba. La dirección 192.0.2.1 pertenece a TEST-NET-1 y nunca se contacta. No hay proxy, redirección, reintento, polling, llamadas auxiliares ni segundo turno.
+- La excepción ratificada solo se aplica a este perfil. Estimación de entrada de 76 bytes + 512 = 588. Se guarda la diferencia con signo y se acepta un uso único, explícito y coherente de hasta 1024 de entrada, 512 de salida incluyendo razonamiento, 128 de razonamiento y 1536 en total. Son umbrales observados. El consumo podría exceder la estimación antes de detectarlo. La [guía NVIDIA de despliegue propio](https://docs.nvidia.com/nim/large-language-models/2.0.10/get-started/advanced/get-started-nemotron-3.5-lightning) no garantiza la semántica de la [API alojada](https://docs.api.nvidia.com/nim/reference/nvidia-nemotron-3-5-lightning-30b-a3b-infer). No se infiere razonamiento cero. Se rechazan uso ausente o ambiguo, trazas de razonamiento, truncamiento, errores, 202 y 429. Solo se reconstruye SSE con texto validado para el agente, dentro de 32768 bytes. Las métricas desconocidas quedan en null.
+- Reloj monotónico desde la preparación del intento, incluyendo espera, transporte y lectura. El supervisor y la unidad single tienen límite de 180 s, la llamada 30 s. Los 65 s entre inicios no habilitan un segundo intento. Se prueba el vencimiento real de 30 s y se adelanta el origen de las pruebas del límite global para agotar el tiempo restante con reloj nativo. La cancelación local no garantiza la remota.
+
+### Estado, autorización y custodia
+
+El emisor de fixtures vive en las pruebas. El broker requiere una referencia independiente del estado (identidad de 128 bits, ubicación, dispositivo, inode y huella inicial), abre un archivo existente en modo rw sin creación y vuelve a comprobarlo antes de la reserva. Ruta canónica, directorio privado 0700, único archivo regular 0600 sin enlaces, propietario ordinario del broker. La actualización condicional de SQLite consume ready y reserva 1536 en autocommit antes de la entrega al transporte. Un STOP previo cierra el permiso válido sin reserva. Después de reservar, closed o spent no permiten reenvío ni recuperación de saldo. Se registran tiempo, estado y métricas saneadas. Un crash puede dejar spent sin informe final. Se prueba la persistencia entre procesos en directorios de ensayo eliminados después de verificar resultados.
+
+En un ensayo futuro, EXECUTION debe vincular la referencia original a una autorización única fuera del control del agente. Mantener el directorio privado del broker bajo HOME protegido, fuera de staging y de los temporales de prueba. Nunca emitir otro permiso al reiniciar ni reconstruir la referencia desde la BD encontrada. Se confía en propietario y administrador, sin prometer defensa contra restauración maliciosa por ellos.
+
+Solo se genera un señuelo aleatorio dentro del broker después de la reserva. Se comprueba que no se refleja en el IPC ni en SQLite y se sobrescribe el buffer al completar o cancelar. Los strings y copias del runtime con GC no permiten garantizar borrado físico. Una autorización posterior tendría que habilitar entrada local exclusiva sin eco por canal separado de los pipes del agente, sin argv, entorno, chat, archivos, Git, journal ni registros. Minimizar la vida de la clave, terminar el broker y revocarla en el portal incluso ante fallo.
+
+### Frontera y autorizaciones pendientes
+
+La prueba de sistema operativo usa una capacidad concreta. Un supervisor de confianza abre un único TCP entre extremos de loopback numéricos y coteja ambos extremos. Pasa únicamente el descriptor conectado además de stdio a los procesos de prueba bajo seccomp. El kernel deniega crear otro socket y volver a conectar incluso a otra IP o puerto locales. Un receptor TLS Node sobre ese descriptor envía el SNI fijo y rechaza una cadena autofirmada antes de HTTP. El certificado y su material efímero de prueba quedan en el directorio privado temporal, sin añadir CA ni modificar la confianza global. Las comprobaciones de método, ruta, hostname, parámetros, proxy y redirección corresponden a la aplicación. La prueba positiva usa un certificado simulado y transporte inyectado. Los procesos de Cloud comparten UID. No se atribuye a IPAddressAllow un filtro de puerto ni se da por acreditada la salida de WSL.
+
+1. Antes de tráfico, verificar por lectura cuenta Developer gratuita, límites y actividad visibles, privacidad y ausencia de cargos pendientes relevantes de Groq. Registrar lo desconocido. Conservar su atribución histórica parcial. Solo datos ficticios públicos, sin socios ni contratación. STOP ante duda económica o de privacidad.
+2. Con autorización independiente de diagnóstico, verificar en WSL la restricción por descriptor. Preparar un único socket desde el supervisor confiable a la IP temporal resuelta por vía autorizada para el host fijo y puerto 443. Cotejar el par antes de transferirlo al broker, cerrar la copia del supervisor y conservar seccomp sin nuevas conexiones ni DNS del broker. Verificar TLS, hostname, SNI y cadena con confianza predeterminada, sin clave ni POST. Una IP compartida no identifica al proveedor. Si la restricción no se acredita, detenerse y elevar a DIRECCIÓN antes de ampliar el alcance.
+3. Solo tras revisión del resultado y autorización expresa del fundador para generar, custodiar y revocar una clave y hacer un POST gratuito, sustituir en una revisión separada el bloqueo de conexión y los dobles por el canal TLS verificado, el permiso persistente y la custodia local. No hay interruptor de activación en este cambio. Registrar hora, versión, identidad de ensayo, HTTP, latencia, tokens, reserva, resultado y revocación. Conciliar actividad y coste antes y después incluso si falla. Presupuesto incremental $0 MXN. El primer intento no libera R-002.

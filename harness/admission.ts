@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 
 export const profile = Object.freeze({ gap: 65000, call: 30000, global: 180000 })
 type Options = {
+  single?: { started: bigint, verify: () => void }
   nim?: boolean
   calibration?: boolean
   native?: { gap: number, call: number, global: number }
@@ -67,7 +68,7 @@ function checkNimKeys(json: string) {
 }
 
 // Subconjunto SSE deliberadamente estricto. Validar antes de entregar al SDK.
-async function readStream(response: Response, signal: AbortSignal, metric: Metric, nim = false) {
+async function readStream(response: Response, signal: AbortSignal, metric: Metric, nim = false, single = false) {
   check(!response.redirected && response.status === 200 && response.body &&
     response.headers.get('content-type') === 'text/event-stream', 'respuesta')
   const reader = response.body.getReader()
@@ -147,11 +148,22 @@ async function readStream(response: Response, signal: AbortSignal, metric: Metri
       (reasoning === null || (Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= output)), 'uso')
     // Una medición coherente sigue siendo evidencia aunque exceda el presupuesto.
     Object.assign(metric, { input, output, total, reasoning, difference: input - metric.estimate })
+    if (single) {
+      check(exactKeys(usage, ['prompt_tokens', 'completion_tokens', 'total_tokens', 'completion_tokens_details']) &&
+        usage.completion_tokens_details && exactKeys(usage.completion_tokens_details, ['reasoning_tokens']), 'uso NIM')
+    }
     check(finish === 'stop', 'truncamiento')
     if (nim) check(reasoning !== null && reasoning <= reasoningBudget, 'presupuesto de razonamiento')
     check(input <= 1024 && output <= 512, 'límites')
   }
   check(complete && text && usage, 'incompleto')
+  if (single) {
+    check(text.trim() && !/<\/?think(?:ing)?\b/i.test(text), 'texto NIM')
+    // No reenviar metadatos, identificadores ni eventos originales del proveedor.
+    const delta = { role: 'assistant', content: text }
+    raw = 'data: ' + JSON.stringify({ model: nimModel, choices: [{ index: 0, delta, finish_reason: 'stop' }] }) +
+      '\n\ndata: [DONE]\n\n'
+  }
   return { raw, text }
 }
 
@@ -179,6 +191,12 @@ export class OfflineTrial {
   constructor(private transport: Transport,
               private simulatedCount: (messages: Message[]) => number,
               private ceiling = 3072, private options: Options = {}) {
+    if (options.single) {
+      const elapsed = Number(process.hrtime.bigint() - options.single.started) / 1e6
+      check(options.nim && !options.calibration && options.permit && options.native === profile &&
+        ceiling === 1536 && elapsed >= 0 && elapsed < profile.global, 'perfil único')
+      this.#origin -= elapsed
+    }
     this.#limits = options.native ?? profile
     this.#deadline = this.#limits.global
     this.#arm()
@@ -205,6 +223,7 @@ export class OfflineTrial {
   #reserve() {
     const permit = this.options.permit
     if (permit) {
+      this.options.single?.verify()
       // Un solo UPDATE en autocommit. Solo el objeto que ganó el primer
       // intento tiene la reserva local necesaria para el segundo.
       check(!permit.db.isTransaction, 'se requiere autocommit')
@@ -224,7 +243,7 @@ export class OfflineTrial {
   }
 
   authorizeTurn(content: string) {
-    if (!content || this.#permit || this.#busy || this.#starts.length >= 2) this.cancel()
+    if (!content || this.#permit || this.#busy || this.#starts.length >= (this.options.single ? 1 : 2)) this.cancel()
     this.#abort.signal.throwIfAborted()
     this.#permit = content
   }
@@ -233,7 +252,7 @@ export class OfflineTrial {
     const signal = this.#abort.signal
     try {
       signal.throwIfAborted()
-      check(this.#permit && !this.#busy && this.#starts.length < 2, 'intento')
+      check(this.#permit && !this.#busy && this.#starts.length < (this.options.single ? 1 : 2), 'intento')
       const content = this.#permit
       this.#permit = ''
       this.#busy = true
@@ -277,11 +296,12 @@ export class OfflineTrial {
         const response = await send(this.transport, signal)
         signal.throwIfAborted()
         metric.http = response.status
-        const { raw, text } = await readStream(response, signal, metric, this.options.nim)
+        const { raw, text } = await readStream(response, signal, metric, this.options.nim, !!this.options.single)
         this.#arm()
         signal.throwIfAborted()
         if (this.options.calibration || this.options.nim) {
-          check(metric.difference === 0, 'discrepancia de calibración')
+          if (this.options.single) check(metric.total !== null && metric.total <= 1536, 'total único')
+          else check(metric.difference === 0, 'discrepancia de calibración')
           check(this.#metrics.reduce((sum, m) => sum + (m.total ?? Infinity), 0) <= 3072, 'uso acumulado')
         }
         this.#history = [...messages, { role: 'assistant', content: text }]

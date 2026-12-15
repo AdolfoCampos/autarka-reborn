@@ -16,7 +16,7 @@ import subprocess as sp
 import tempfile
 import time
 
-from guard import ENV, MODES, ROOT, STAGES, digest, require
+from guard import AGENT_MODES, ENV, MODES, ROOT, STAGES, digest, require
 
 NODE_CLOUD = 'acbe4b8d9153b841ed0697cbfc4f93e767386620edb745ab9358306c0a6f31aa'
 NODE_WSL = 'a7ec1b37e6ff9d187e4198c5b6df9a4eb1c74dd31804fb3bac55cc4ceca1ac01'
@@ -123,10 +123,11 @@ def stage(root, node, build, local):
 
 def service(unit, root, fingerprint, pid, home, mode):
     require(re.fullmatch(r'reborn-[0-9a-f]{16}\.service', unit) and
-            re.fullmatch(r'/var/tmp/reborn-[a-z0-9_]{8}/app', str(root)) and mode in MODES and
+            re.fullmatch(r'/var/tmp/reborn-[a-z0-9_]{8}/app', str(root)) and mode in AGENT_MODES and
             re.fullmatch(r'[a-f0-9]{64}', fingerprint) and pid > 1 and
             re.fullmatch(r'/home/[a-zA-Z0-9_.-]+/reborn-[a-z0-9_]{8}', str(home)), 'argumentos')
     properties = (*PROPERTIES, f'BindReadOnlyPaths={root}:{ROOT}:norbind',
+                  'RuntimeMaxSec=180s' if mode == 'single' else
                   'RuntimeMaxSec=3s' if mode == 'timeout' else 'RuntimeMaxSec=25s')
     return ['/usr/bin/sudo', '-n', '/usr/bin/systemd-run', '--system', '--quiet', '--wait',
             '--pipe', '--collect', '--service-type=exec', '--expand-environment=no', '--unit=' + unit,
@@ -154,10 +155,10 @@ def stop_process(child):
 
 LIMIT = 8192
 PROOF = re.compile(rb'Guard OK uid=\d{1,5} gid=\d{1,5} broker=\d{1,10}:\d{1,10} pid=\d{1,10} modo=(' +
-                   b'|'.join(m.encode() for m in MODES) + rb')')
+                   b'|'.join(m.encode() for m in AGENT_MODES) + rb')')
 
 
-def collect(child, peer, logs, timeout):
+def collect(child, peer, logs, timeout, expires=None):
     # Drenar ambos stderr sin bloquear el protocolo ni acumular todo el flujo.
     deadline = time.monotonic() + timeout
     waiting_peer = False
@@ -168,7 +169,7 @@ def collect(child, peer, logs, timeout):
             if not waiting_peer and child.poll() is not None:
                 waiting_peer = True
                 deadline = time.monotonic() + 5
-            remaining = deadline - time.monotonic()
+            remaining = min(deadline, expires if expires is not None else deadline) - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError('broker' if waiting_peer else 'agente')
             for key, _ in streams.select(min(.05, remaining)):
@@ -248,6 +249,7 @@ def retire(unit):
 
 
 def pair(broker, agent, env, restrict, unit=None, timeout=35, mode=None):
+    expires = time.monotonic() + 180 if mode == 'single' else None
     child = peer = None
     logs = (bytearray(), bytearray())
     cleanup = []
@@ -262,7 +264,7 @@ def pair(broker, agent, env, restrict, unit=None, timeout=35, mode=None):
         peer.stdout.close()
         peer.stdin.close()
         phase = 'espera'
-        collect(child, peer, logs, timeout)
+        collect(child, peer, logs, timeout, expires)
     except Exception as exc:
         failure = phase + ' ' + problem(exc)
     finally:
