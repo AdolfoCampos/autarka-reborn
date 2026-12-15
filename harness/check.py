@@ -17,7 +17,10 @@ def restrict():
     ctx = c.c_void_p(lib.seccomp_init(0x7fff0000))  # SCMP_ACT_ALLOW
     if not ctx:
         raise RuntimeError('seccomp_init')
-    for name in (b'socket', b'socketpair', b'connect', b'bind', b'io_uring_setup'):
+    blocked = (b'socket', b'socketpair', b'connect', b'bind', b'io_uring_setup')
+    if diagnostics:
+        blocked += (b'unshare',)  # Probar también la denegación exigida por la unidad.
+    for name in blocked:
         nr = lib.seccomp_syscall_resolve_name(name)
         if nr < 0 or lib.seccomp_rule_add(ctx, 0x50000 | errno.EPERM, nr, 0):
             raise RuntimeError(name)

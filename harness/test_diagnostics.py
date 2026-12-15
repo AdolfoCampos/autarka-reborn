@@ -27,6 +27,7 @@ def run(node, tmp, env, restrict):
     script = Path(tmp)/'probe_fd.py'
     script.write_text(PROBE)
     descriptors(node, tmp, env, restrict, script)
+    native_tests(tmp, restrict)
     negatives(restrict, script)
 
 
@@ -140,6 +141,142 @@ def descriptors(node, tmp, env, restrict, script):
                 b'x' * LIMIT + b'\n' + valid):
         require(not evidence(bad + b'\n')[3], 'campos no permitidos')
     require(not evidence(valid)[3], 'línea incompleta')
+
+
+# Ejecutado en un intérprete limpio con tres pipes y el filtro de --diagnostics.
+# Solo este fixture sustituye el contexto y los montajes que requieren systemd.
+NATIVE = r"""
+import os, sys, signal, time
+sys.path.insert(0, os.getcwd())
+import guard
+
+case = sys.argv[1]
+parent = os.getpid()
+identity = (os.getresuid(), os.getresgid(), dict(os.environ))
+original = guard.native_checks
+execute = os.execve
+wait = os.waitpid
+
+def checked_parent():
+    if os.getpid() != parent or {'ctypes', '_ctypes'} & sys.modules.keys():
+        sys.exit(81)
+    try:
+        wait(-1, os.WNOHANG)
+    except ChildProcessError:
+        return
+    sys.exit(82)
+
+def native():
+    if os.getpid() == parent or identity != (os.getresuid(), os.getresgid(), dict(os.environ)):
+        sys.exit(83)
+    if case == 'signal':
+        os.kill(os.getpid(), signal.SIGKILL)
+    if case == 'timeout':
+        time.sleep(10)
+    if case == 'early':
+        os._exit(0)
+    if case == 'failure':
+        guard.stage = 'hijo-connect'
+        raise OSError(13, 'MARCADOR')
+    # Simular un recurso que incluso sobreviviría a exec si estuviera en el padre.
+    fd = os.open('guard.py', os.O_RDONLY)
+    os.set_inheritable(fd, True)
+    original()
+    if not os.get_inheritable(fd) or not {'ctypes', '_ctypes'} <= sys.modules.keys():
+        sys.exit(84)
+
+def files(*args):
+    checked_parent()
+    if case in ('late', 'startup', 'late-flags'):
+        os.open('guard.py', os.O_RDONLY)
+        if case == 'late-flags':
+            os.get_inheritable = fail
+
+def exec_probe(path, argv, env):
+    checked_parent()
+    if case != 'success' or path != guard.ROOT/'node':
+        sys.exit(85)
+    # Exec real de un receptor de prueba. Examina solo metadatos, sin abrir los FD.
+    code = '''
+import errno, os, stat, sys
+for i in range(3):
+    if not stat.S_ISFIFO(os.fstat(i).st_mode):
+        sys.exit(86)
+for n in os.listdir('/proc/self/fd'):
+    if int(n) > 2:
+        try:
+            os.fstat(int(n))
+        except OSError as exc:
+            if exc.errno == errno.EBADF:
+                continue
+        sys.exit(87)
+'''
+    execute(sys.executable, [sys.executable, '-I', '-B', '-S', '-c', code], env)
+
+def fail(*args):
+    raise PermissionError(13, 'MARCADOR')
+
+checked_parent()
+guard.check_context = lambda: ('startup' if case == 'startup' else 'success',
+                               '1', '1', '1', '/tmp', '0', os.getuid(), os.getgid())
+guard.check_files = files
+guard.native_checks = native
+os.execve = exec_probe
+if case == 'fork':
+    os.fork = fail
+if case in ('wait', 'cleanup'):
+    def injected_wait(pid, flags):
+        if flags:
+            fail()
+        result = wait(pid, flags)
+        if case == 'cleanup':
+            raise OSError(5, 'MARCADOR')
+        return result
+    os.waitpid = injected_wait
+try:
+    guard.main()
+except SystemExit as exc:
+    checked_parent()
+    raise
+sys.exit(88)
+"""
+
+
+def native_tests(tmp, restrict):
+    import subprocess as sp
+    from dynamic_user import evidence
+    from guard import ENV
+    script = Path(tmp)/'probe_native.py'
+    script.write_text(NATIVE)
+    for case, expected in (
+        ('success', ''),
+        ('late', 'STOP guard: descriptores-final'),
+        ('startup', 'STOP guard: descriptores-final'),
+        ('late-flags', 'STOP guard: descriptores-final errno=13'),
+        ('failure', 'STOP guard: hijo-connect errno=13 | STOP guard: padre-resultado'),
+        ('signal', 'STOP guard: padre-senal'),
+        ('early', 'STOP guard: padre-resultado'),
+        ('timeout', 'STOP guard: padre-timeout'),
+        ('fork', 'STOP guard: padre-fork errno=13'),
+        ('wait', 'STOP guard: padre-wait errno=13'),
+        ('cleanup', 'STOP guard: padre-wait errno=13 | STOP guard: padre-limpieza errno=5'),
+    ):
+        result = sp.run(probe(script, case), input=b'', capture_output=True, timeout=5,
+                        env=ENV, preexec_fn=restrict)
+        proof, _, cause, fds = evidence(result.stderr)
+        print('Sonda', case, result.returncode, cause, fds, file=sys.stderr)
+        require(not result.stdout and b'MARCADOR' not in result.stderr, 'salida de la sonda')
+        require(result.returncode == int(bool(expected)) and cause == expected, 'resultado de la sonda')
+        require(fds.startswith('FD ok ebadf=1'), 'FD inicial')
+        if case == 'success':
+            require(proof and 'FD final ok ebadf=1' in fds, 'FD final')
+        elif case == 'late-flags':
+            require(not proof and 'FD final error=inheritable' in fds, 'error final de inspección')
+        elif case in ('late', 'startup'):
+            require(not proof and 'FD final vivo' in fds and 'cloexec=1' in fds, 'STOP final')
+        else:
+            require(not proof and 'FD final' not in fds, 'continuación tras fallo')
+    print('EPERM real en las cuatro llamadas, padre sin ctypes, hijo recogido, exec solo con tres pipes.')
 
 
 def negatives(restrict, script):
