@@ -50,9 +50,10 @@ function inspect(ticket: Ticket) {
 
 function verifyWire(wire: Buffer) {
   const [head, json, extra] = wire.toString().split('\r\n\r\n')
-  assert.ok(extra === undefined && head.startsWith('POST /v1/chat/completions HTTP/1.1\r\nHost: integrate.api.nvidia.com\r\n'))
+  assert.ok(extra === undefined && head.includes('\r\nAccept: application/json\r\n') &&
+    head.startsWith('POST /v1/chat/completions HTTP/1.1\r\nHost: integrate.api.nvidia.com\r\n'))
   assert.ok(/^Authorization: Bearer [0-9a-f]{64}$/m.test(head) && head.endsWith('Content-Length: ' + Buffer.byteLength(json)))
-  assert.deepEqual(JSON.parse(json), { model: nimModel, messages, stream: true, max_tokens: 512,
+  assert.deepEqual(JSON.parse(json), { model: nimModel, messages, stream: false, max_tokens: 512,
     reasoning_budget: 128, chat_template_kwargs: { enable_thinking: false } })
   return head.split('Bearer ')[1].split('\r')[0]
 }
@@ -171,7 +172,65 @@ async function tests() {
   console.log('SQLite: propietario/modos, ausencia, enlaces, sustitución e identidad comprobados.')
 }
 
-async function sseTests() {
+const jsonHeaders = { 'content-type': 'application/json' }
+async function jsonTests(measure: (source: string | Response | Channel['exchange'], code?: string) => Promise<any>) {
+  const message = { role: 'assistant', content: 'válido 🧪' }
+  const choice = { index: 0, message, finish_reason: 'stop' }
+  const usage = { prompt_tokens: 42, completion_tokens: 512, total_tokens: 554,
+    completion_tokens_details: { reasoning_tokens: 128 } }
+  const root = { model: nimModel, choices: [choice], usage }
+  const body = (patch: object = {}) => JSON.stringify({ ...root, ...patch })
+  const option = (patch: object) => body({ choices: [{ ...choice, ...patch }] })
+  const msg = (patch: object) => option({ message: { ...message, ...patch } })
+  const counts = (patch: object) => body({ usage: { ...usage, ...patch } })
+  await measure(body())
+  await measure(body({ id: 'id_privado', object: 'chat.completion', created: 123, prompt_token_ids: null,
+    choices: [{ ...choice, logprobs: null, token_ids: null }] }))
+  for (const [value, code] of [
+    ['[]', 'SCHEMA'], ['{"campo_privado":valor_privado}', 'JSON'], [body() + body(), 'JSON'],
+    [body({ model: 'valor_privado' }), 'MODEL'], [body({ choices: [] }), 'SCHEMA'],
+    [body({ choices: [choice, choice] }), 'SCHEMA'], [option({ index: 1 }), 'SCHEMA'],
+    [msg({ role: 'user' }), 'SCHEMA'], [msg({ content: '  ' }), 'TEXT'], [msg({ content: null }), 'TEXT'],
+    [msg({ content: '\ud800' }), 'TEXT'], [msg({ content: '<think>valor_privado' }), 'TEXT'],
+    [msg({ content: '<reasoning>valor_privado' }), 'TEXT'], [msg({ tool_calls: [] }), 'SCHEMA'],
+    [msg({ reasoning_content: 'valor_privado' }), 'SCHEMA'], [msg({ function_call: {} }), 'SCHEMA'],
+    [body({ error: null }), 'SCHEMA'], [body({ campo_privado: 'valor_privado' }), 'SCHEMA'],
+    [body({ id: 1 }), 'SCHEMA'], [body({ object: 'chat.completion.chunk' }), 'SCHEMA'],
+    [body({ created: -1 }), 'SCHEMA'], [body({ prompt_token_ids: [] }), 'SCHEMA'],
+    [body({ logprobs: null }), 'SCHEMA'], [option({ logprobs: {} }), 'SCHEMA'],
+    [option({ token_ids: [] }), 'SCHEMA'], [option({ finish_reason: 'length' }), 'FINISH'],
+    ['x'.repeat(32769), 'SIZE'], [stream(), 'JSON'],
+  ]) await measure(value, code)
+  for (const [value, code] of [
+    [counts({ completion_tokens_details: undefined }), 'USAGE_SCHEMA'],
+    [counts({ completion_tokens_details: { reasoning_tokens: 0.5 } }), 'USAGE_INVALID'],
+    [counts({ completion_tokens: 0, total_tokens: 42 }), 'USAGE_INVALID'],
+    [body({ usage: undefined }), 'USAGE_MISSING'], [body({ usage: null }), 'USAGE_MISSING'],
+    [body().replace('"usage":', '"us\\u0061ge":null,"usage":'), 'DUPLICATE_KEY'],
+    [body().replace('"reasoning_tokens":', '"reasoning_tokens":1,"reasoning_tokens":'), 'DUPLICATE_KEY'],
+    [counts({ total_tokens: 553 }), 'USAGE_INVALID'], [counts({ unknown: 1 }), 'USAGE_SCHEMA'],
+    [counts({ completion_tokens_details: {} }), 'USAGE_SCHEMA'],
+    [counts({ completion_tokens_details: { reasoning_tokens: null } }), 'USAGE_SCHEMA'],
+    [counts({ completion_tokens_details: { reasoning_tokens: 513 } }), 'USAGE_INVALID'],
+    [counts({ completion_tokens_details: { reasoning_tokens: -1 } }), 'USAGE_INVALID'],
+    [counts({ prompt_tokens: 0, total_tokens: 512 }), 'USAGE_INVALID'],
+  ]) {
+    const m = await measure(value, code)
+    assert.deepEqual([m.input, m.output, m.total, m.reasoning, m.difference], [null, null, null, null, null])
+  }
+  for (const [input, output, reasoning] of [[1025, 512, 128], [42, 513, 128], [42, 512, 129]]) {
+    const m = await measure(counts({ prompt_tokens: input, completion_tokens: output, total_tokens: input + output,
+      completion_tokens_details: { reasoning_tokens: reasoning } }), 'LIMIT')
+    assert.deepEqual([m.input, m.output, m.total, m.reasoning, m.difference],
+      [input, output, input + output, reasoning, input - 588])
+  }
+  await measure(new Response(Uint8Array.of(0xc3), { headers: jsonHeaders }), 'UTF8')
+  await measure(sse(), 'RESPONSE')
+  await measure(new Response(body(), { headers: jsonHeaders, status: 202 }), 'RESPONSE')
+  await measure(async wire => new Response(msg({ content: verifyWire(wire) }), { headers: jsonHeaders }), 'UNCLASSIFIED')
+}
+
+async function responseTests(jsonOnly = false) {
   const part = (content: string) => 'data: ' + JSON.stringify({
     id: 'id_privado', model: nimModel, prompt_token_ids: null,
     choices: [{ index: 0, delta: { content }, finish_reason: null, logprobs: null, token_ids: null }],
@@ -189,9 +248,10 @@ async function sseTests() {
       calls++
       secret = verifyWire(wire)
       if (typeof source === 'function') return source(wire, signal)
-      return typeof source === 'string' ? sse(source) : source
+      if (typeof source !== 'string') return source
+      return jsonOnly ? new Response(source, { headers: jsonHeaders }) : sse(source)
     })
-    const run = () => runFixture(ticket, now(), receive, data => lines.push(data), channel)
+    const run = () => runFixture(ticket, now(), receive, data => lines.push(data), channel, jsonOnly ? 'json' : 'fixture-sse')
     if (rejection) await assert.rejects(run(), /STOP/)
     else await run()
     const row = inspect(ticket)
@@ -215,6 +275,12 @@ async function sseTests() {
     assert.ok(calls === 1 && inspect(ticket).report === row.report)
     cases++
     return m
+  }
+  if (jsonOnly) {
+    await jsonTests(measure)
+    await historicalChecks(base, valid)
+    console.log('JSON single:', cases, 'fixtures, SSE local saneado, SQLite closed, reserva 1536 y sin reenvío.')
+    return
   }
   await measure(valid)
   await measure(base)
@@ -258,6 +324,11 @@ async function sseTests() {
     assert.deepEqual([m.input, m.output, m.total, m.reasoning, m.difference],
       [input, output, input + output, reasoning, input - 588])
   }
+  await historicalChecks(base, valid)
+  console.log('SSE single:', cases, 'fixtures, texto saneado, códigos en SQLite, reserva 1536 y sin reenvío.')
+}
+
+async function historicalChecks(base: string, valid: string) {
   // La excepción y el diagnóstico no se extienden a los perfiles de dos turnos.
   const groq = 'data: ' + JSON.stringify({ model: modelId,
     choices: [{ index: 0, delta: { content: 'prueba' }, finish_reason: 'stop' }],
@@ -276,12 +347,11 @@ async function sseTests() {
     assert.ok(!('rejection' in historical.metrics[0]))
     assert.equal(historical.metrics[0].status, ok ? 'OK' : 'STOP')
   }
-  console.log('SSE single:', cases, 'fixtures, texto saneado, códigos en SQLite, reserva 1536 y sin reenvío.')
   console.log('Perfiles históricos NIM y Groq: 4 controles del parser compartido OK.')
 }
 
 const [phase, arg] = process.argv.slice(2)
-if (phase === 'sse') await sseTests()
+if (phase === 'sse' || phase === 'json') await responseTests(phase === 'json')
 else if (phase === 'test') await tests()
 else if (phase === 'loopback') {
   const socket = new Socket({ fd: Number(arg), readable: true, writable: true })

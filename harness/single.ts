@@ -61,7 +61,7 @@ function state(ticket: Ticket) {
 
 const host = 'integrate.api.nvidia.com'
 const messages = [{ role: 'system', content: 'Ensayo local' }, { role: 'user', content: 'uno' }]
-const body = JSON.stringify({ model: nimModel, messages, stream: true, max_tokens: 512,
+const body = JSON.stringify({ model: nimModel, messages, stream: false, max_tokens: 512,
   reasoning_budget: reasoningBudget, chat_template_kwargs: { enable_thinking: false } })
 
 // TEST-NET-1, exclusivamente para el transporte inyectado. No es una IP del proveedor.
@@ -88,7 +88,7 @@ export type Channel = {
 function serialize(token: string) {
   return Buffer.from([
     'POST ' + request.path + ' HTTP/1.1', 'Host: ' + host, 'Authorization: Bearer ' + token,
-    'Content-Type: application/json', 'Accept: text/event-stream', 'Connection: close',
+    'Content-Type: application/json', 'Accept: application/json', 'Connection: close',
     'Content-Length: ' + Buffer.byteLength(body), '', body,
   ].join('\r\n'))
 }
@@ -99,12 +99,12 @@ type Transport = {
 }
 
 export function runFixture(ticket: Ticket, started: bigint, receive: (signal: AbortSignal) => Promise<string>,
-                           deliver: (line: string) => void, channel: Channel) {
+                           deliver: (line: string) => void, channel: Channel, format: 'fixture-sse' | 'json' = 'fixture-sse') {
   function verify() {
     checkRoute(request, channel.address, channel.port)
     checkPeer(channel.authorized, channel.certificate)
   }
-  return runSingle(ticket, started, receive, deliver, {
+  return run(ticket, started, receive, deliver, {
     credential: () => randomBytes(32).toString('hex'),
     async exchange(token, signal) {
       verify()
@@ -118,11 +118,17 @@ export function runFixture(ticket: Ticket, started: bigint, receive: (signal: Ab
         clear()
       }
     },
-  }, verify)
+  }, verify, format === 'fixture-sse')
 }
 
 export async function runSingle(ticket: Ticket, started: bigint, receive: (signal: AbortSignal) => Promise<string>,
-                                deliver: (line: string) => void, transport: Transport, verify = () => {}) {
+                                deliver: (line: string) => void, transport: Transport) {
+  // El transporte con socket solo admite JSON. El SSE histórico se inyecta en runFixture.
+  return run(ticket, started, receive, deliver, transport, () => {}, false)
+}
+
+async function run(ticket: Ticket, started: bigint, receive: (signal: AbortSignal) => Promise<string>,
+                   deliver: (line: string) => void, transport: Transport, verify: () => void, fixtureSse: boolean) {
   let permit: ReturnType<typeof state>
   try {
     permit = state(ticket)
@@ -154,7 +160,7 @@ export async function runSingle(ticket: Ticket, started: bigint, receive: (signa
       const size = Buffer.byteLength(json)
       requireValid(json === JSON.stringify(messages) && size <= 512)
       return size + 512
-    }, 1536, { nim: true, native: profile, permit, single: { started, verify: permit.verify } })
+    }, 1536, { nim: true, native: profile, permit, single: { started, verify: permit.verify, fixtureSse } })
     const line = await receive(abort.signal)
     requireValid(remaining() > 0 && Buffer.byteLength(line) <= 768 &&
       JSON.stringify(JSON.parse(line)) === line)
