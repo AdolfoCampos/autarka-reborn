@@ -1,4 +1,4 @@
-// Exclusivamente offline. Ningún proceso dispone de un transporte conectado.
+// El agente sigue sin sockets. Solo el broker separado importa el transporte.
 import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
 import { Readable } from 'node:stream'
@@ -459,6 +459,17 @@ const [, , phase, mode] = process.argv
 try {
   await denySockets()
   if (phase === 'agent') await agent(mode)
+  else if (nim && phase === 'transport') {
+    const { run } = await import('./transport.js')
+    try {
+      await run(async signal => {
+        signal.addEventListener('abort', () => process.stdin.destroy(), { once: true })
+        return receive(maxRequest)
+      }, line => write(line, maxReply))
+    } catch {
+      process.exitCode = 1
+    }
+  }
   else if (nim && phase === 'single-fixture') {
     const { runFixture } = await import('./single.js')
     const { fakeChannel } = await import('./single_fixture.js')

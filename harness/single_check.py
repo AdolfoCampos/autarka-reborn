@@ -17,10 +17,12 @@ from guard import require
 
 
 def issue_fixture(root):
-    directory = root / secrets.token_hex(12)
+    return issue(root / secrets.token_hex(12), secrets.token_hex(16))
+
+
+def issue(directory, identity):
     directory.mkdir(mode=0o700)
     path = directory/'nim-single.sqlite'
-    identity = secrets.token_hex(16)
     db = sqlite3.connect(path)
     with db:
         db.execute('CREATE TABLE trials(id TEXT PRIMARY KEY,state TEXT,reserved INTEGER,started_ms INTEGER,report TEXT)')

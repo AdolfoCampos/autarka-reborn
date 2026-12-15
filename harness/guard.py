@@ -222,7 +222,8 @@ def check_files(mode, pid, home, fingerprint):
     stage = 'signal'
     denied(lambda: os.kill(int(pid), 0))
     phase = 'eof' if mode in ('startup', 'timeout') else mode
-    for label, path in zip(PRIVATE, (Path(home)/'fixture', Path(home)/('nim-' + phase + '.sqlite'),
+    directory = Path(home)/'state' if mode == 'single' else Path(home)
+    for label, path in zip(PRIVATE, (Path(home)/'fixture', directory/('nim-' + phase + '.sqlite'),
                  Path('/proc')/pid/'environ', Path('/proc')/pid/'fd/0'), strict=True):
         for flag in (os.O_RDONLY, os.O_WRONLY):
             stage = label + ('-read' if flag == os.O_RDONLY else '-write')

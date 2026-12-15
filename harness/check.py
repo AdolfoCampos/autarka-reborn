@@ -18,7 +18,9 @@ def restrict():
     if not ctx:
         raise RuntimeError('seccomp_init')
     blocked = (b'socket', b'socketpair', b'connect', b'bind', b'io_uring_setup')
-    if diagnostics:
+    if transport:
+        blocked += (b'pidfd_getfd', b'ptrace', b'process_vm_writev', b'setns', b'unshare')
+    elif diagnostics:
         blocked += (b'unshare',)  # Probar también la denegación exigida por la unidad.
     for name in blocked:
         nr = lib.seccomp_syscall_resolve_name(name)
@@ -39,11 +41,18 @@ def restrict():
             continue
         raise RuntimeError('Red disponible')
 
+diagnostics = sys.argv[1:] == ['--diagnostics']
+transport = sys.argv[1:] in (['--transport-check'], ['--transport-wsl'], ['--transport-real'], ['--transport-prepare'])
+if any(arg.startswith('--transport') for arg in sys.argv[1:]) and not transport:
+    raise SystemExit('STOP: modo no autorizado')
+if transport:
+    from supervisor import launch
+    launch(sys.argv[1], restrict)
+    sys.exit(0)
 wsl_fixture = sys.argv[1:] == ['--single-wsl-check']
 single = wsl_fixture or sys.argv[1:] == ['--single-check']
 if any(arg.startswith('--single') for arg in sys.argv[1:]) and not single:
     raise SystemExit('STOP: modo no autorizado')
-diagnostics = sys.argv[1:] == ['--diagnostics']
 dynamic = single or diagnostics or sys.argv[1:] in (['--dynamic-check'], ['--dynamic-local'])
 if dynamic:
     import dynamic_user
