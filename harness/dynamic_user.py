@@ -179,11 +179,22 @@ def collect(child, peer, logs, timeout):
                     key.data.extend(data[:LIMIT + 1 - len(key.data)])
 
 
+# Solo diagnósticos completos de la guarda. La máscara sigue el orden 0, 1, 2.
+FD_NUMBER = rb' fd=(?:[3-9]|[1-9][0-9]{1,9})'
+FD_OBJECT = FD_NUMBER + rb' tipo=(?:pipe|socket|archivo|directorio|dispositivo|otro) stdio=[01]{3}'
+FD_REPORT = re.compile(
+    rb'FD (?:ok|error=listdir|error=fstat' + FD_NUMBER +
+    rb'|error=inheritable' + FD_OBJECT +
+    rb'|vivo' + FD_OBJECT + rb' (?:heredable=0 cloexec=1|heredable=1 cloexec=0)) ebadf=[0-9]{1,10}')
+
+
 def evidence(log):
     # Solo líneas completas y campos cerrados. Nunca devolver el búfer original.
-    proof = cause = category = ''
+    proof = cause = category = descriptors = ''
     term = False
     for line in log[:LIMIT].split(b'\n')[:-1]:
+        if not descriptors and FD_REPORT.fullmatch(line):
+            descriptors = line.decode()
         if PROOF.fullmatch(line) and not proof:
             proof = line.decode()
         if line == b'SIGTERM recibido':
@@ -200,7 +211,7 @@ def evidence(log):
             category = 'systemd-run'
         elif line.startswith((b'node:', b'Error:')):
             category = 'node'
-    return proof, term, cause or category
+    return proof, term, cause or category, descriptors
 
 
 def broker_summary(log):
@@ -269,7 +280,7 @@ def pair(broker, agent, env, restrict, unit=None, timeout=35, mode=None):
             except Exception as exc:
                 cleanup.append('unidad ' + problem(exc))
 
-    proof, term, cause = evidence(logs[0])
+    proof, term, cause, descriptors = evidence(logs[0])
     summary = broker_summary(logs[1])
     truncated = any(len(log) > LIMIT for log in logs)
     for log in logs:
@@ -280,7 +291,7 @@ def pair(broker, agent, env, restrict, unit=None, timeout=35, mode=None):
     if mode == 'timeout':
         expected = term and rc != 0
     if failure or cleanup or code != 0 or not expected or (unit and not proof) or cause.startswith('STOP guard'):
-        details = [cause or ('tras guarda' if proof else 'sin diagnóstico permitido'), proof,
+        details = [cause or ('tras guarda' if proof else 'sin diagnóstico permitido'), descriptors, proof,
                    'SIGTERM recibido' if term else '', failure,
                    f'agente={rc} broker={code}', summary]
         if truncated:
@@ -288,6 +299,8 @@ def pair(broker, agent, env, restrict, unit=None, timeout=35, mode=None):
         if cleanup:
             details.append('limpieza=' + ','.join(cleanup))
         raise RuntimeError(' | '.join(part for part in details if part))
+    if descriptors:
+        print(descriptors, file=sys.stderr)
     if summary:
         print('Broker', summary, file=sys.stderr)
     return proof, term

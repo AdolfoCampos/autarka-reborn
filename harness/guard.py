@@ -57,7 +57,63 @@ STAGES = {
 stage = 'argumentos'
 
 
-def guard():
+def fd_kind(mode):
+    if stat.S_ISFIFO(mode):
+        return 'pipe'
+    if stat.S_ISSOCK(mode):
+        return 'socket'
+    if stat.S_ISREG(mode):
+        return 'archivo'
+    if stat.S_ISDIR(mode):
+        return 'directorio'
+    if stat.S_ISCHR(mode) or stat.S_ISBLK(mode):
+        return 'dispositivo'
+    return 'otro'
+
+
+def check_descriptors():
+    global stage
+    stdio = []
+    for fd in (0, 1, 2):
+        stage = f'pipe-{fd}'
+        info = os.fstat(fd)
+        require(stat.S_ISFIFO(info.st_mode), 'no es pipe')
+        stdio.append(info)
+
+    stage = 'descriptores'
+    closed = 0
+    operation = 'listdir'
+    detail = ''
+    try:
+        for entry in os.listdir('/proc/self/fd'):
+            fd = int(entry)
+            if fd <= 2:
+                continue
+            operation = 'fstat'
+            detail = f' fd={fd}'
+            try:
+                info = os.fstat(fd)
+            except OSError as exc:
+                if exc.errno == errno.EBADF:
+                    # La propia enumeración puede dejar una entrada ya cerrada.
+                    closed += 1
+                    continue
+                raise
+            # Igualdad de dispositivo e inode, no de descripción de archivo abierta.
+            mask = ''.join('1' if os.path.samestat(info, ref) else '0' for ref in stdio)
+            detail += f' tipo={fd_kind(info.st_mode)} stdio={mask}'
+            operation = 'inheritable'
+            inherited = os.get_inheritable(fd)
+            detail += f' heredable={int(inherited)} cloexec={int(not inherited)}'
+            print(f'FD vivo{detail} ebadf={closed}', file=sys.stderr, flush=True)
+            raise RuntimeError('descriptor adicional abierto')
+    except OSError:
+        print(f'FD error={operation}{detail} ebadf={closed}', file=sys.stderr, flush=True)
+        raise
+    print(f'FD ok ebadf={closed}', file=sys.stderr, flush=True)
+
+
+def check_context():
     global stage
     mode, owner, group, pid, home, user_ns, net, fingerprint = sys.argv[1:]
     stage = 'entorno'
@@ -75,19 +131,13 @@ def guard():
     require(os.stat('/proc/self/ns/user').st_ino == int(user_ns), 'UID no comparable')
     stage = 'ns-net'
     require(os.stat('/proc/self/ns/net').st_ino != int(net), 'red compartida')
-    for fd in (0, 1, 2):
-        stage = f'pipe-{fd}'
-        require(stat.S_ISFIFO(os.fstat(fd).st_mode), 'no es pipe')
-    stage = 'descriptores'
-    for fd in os.listdir('/proc/self/fd'):
-        if int(fd) > 2:
-            try:
-                os.fstat(int(fd))
-            except OSError as exc:
-                if exc.errno == errno.EBADF:
-                    continue
-                raise
-            raise RuntimeError('descriptor heredado')
+    return mode, owner, group, pid, home, fingerprint, uid, gid
+
+
+def guard():
+    global stage
+    mode, owner, group, pid, home, fingerprint, uid, gid = check_context()
+    check_descriptors()
     for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
         stage = family.name
         denied(lambda: socket.socket(family))
@@ -146,7 +196,7 @@ def guard():
     os.execve(ROOT/'node', ['node', str(ROOT/'calibration.js'), 'agent', mode, 'nim'], ENV)
 
 
-if __name__ == '__main__':
+def main():
     try:
         guard()
     except Exception as exc:
@@ -154,3 +204,7 @@ if __name__ == '__main__':
         print('STOP guard:', (stage if stage in STAGES else 'desconocida') + detail,
               file=sys.stderr, flush=True)
         sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()
