@@ -11,6 +11,7 @@ import time
 
 ROOT = Path('/run/reborn')
 MODES = ('success', '429', 'duplicate', 'invalid', 'cancel', 'eof', 'startup', 'timeout')
+AGENT_MODES = (*MODES, 'single')
 ENV = dict(LC_CTYPE='C.UTF-8', HOME='/tmp', NODE_ENV='test', DO_NOT_TRACK='1', MASTRA_TELEMETRY_DISABLED='1')
 
 
@@ -121,7 +122,7 @@ def check_context():
     global stage
     mode, owner, group, pid, home, user_ns, net, fingerprint = sys.argv[1:]
     stage = 'entorno'
-    require(mode in MODES and dict(os.environ) == ENV, 'entorno')
+    require(mode in AGENT_MODES and dict(os.environ) == ENV, 'entorno')
     stage = 'identidad'
     uid, gid = os.getuid(), os.getgid()
     require(61184 <= uid <= 65519 and 61184 <= gid <= 65519 and

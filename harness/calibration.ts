@@ -205,11 +205,13 @@ async function denySockets() {
 }
 
 async function agent(mode: string) {
+  const single = nim && mode === 'single'
+  let expected = reply
   let attempts = 0
   globalThis.fetch = async (url, init) => {
     attempts++
     requireValid(new Headers(init?.headers).get('authorization') === 'Bearer ' + fixture)
-    requireValid(attempts <= 2 && url === target && init?.method === 'POST' && typeof init.body === 'string' &&
+    requireValid(attempts <= (single ? 1 : 2) && url === target && init?.method === 'POST' && typeof init.body === 'string' &&
       (init.redirect ?? 'error') === 'error')
     const cancel = () => { process.stdout.end(); process.stdin.destroy() }
     init.signal?.throwIfAborted()
@@ -223,7 +225,12 @@ async function agent(mode: string) {
       init.signal?.removeEventListener('abort', cancel)
     }
     requireValid(line !== 'STOP')
-    return new Response(JSON.parse(line), { headers })
+    const raw = JSON.parse(line)
+    if (single) {
+      expected = JSON.parse(raw.split('\n')[0].slice(6)).choices[0].delta.content
+      requireValid(typeof expected === 'string' && expected.trim())
+    }
+    return new Response(raw, { headers })
   }
   const { createLocal } = await import('./native.js')
   const { local, mastra } = await createLocal(nim)
@@ -238,7 +245,7 @@ async function agent(mode: string) {
       if (e.type === 'error') failed = true
       if (e.type === 'message_update' && e.event.type === 'text-delta') text += e.event.delta
     })
-    for (const content of turns) {
+    for (const content of single ? ['uno'] : turns) {
       text = ''
       try {
         await session.sendMessage({ content, untilIdle: true })
@@ -249,10 +256,11 @@ async function agent(mode: string) {
         requireValid(text === '')
         break
       }
-      requireValid(text === reply && session.thread.getId() === thread)
+      requireValid(text === expected && session.thread.getId() === thread)
     }
     off()
-    requireValid(failed === (mode !== 'success') && attempts === (failed ? 1 : 2))
+    if (single) requireValid(!failed && attempts === 1)
+    else requireValid(failed === (mode !== 'success') && attempts === (failed ? 1 : 2))
     assert.ok(await local.deleteSession({ sessionId: 'local' }))
     console.error('Agente sin sockets EPERM. Intentos:', attempts, mode)
   } finally {
@@ -451,7 +459,14 @@ const [, , phase, mode] = process.argv
 try {
   await denySockets()
   if (phase === 'agent') await agent(mode)
-  else if (phase === 'success' || phase === '429' || (nim && ['202', 'duplicate', 'invalid', 'cancel', 'eof'].includes(phase))) await broker(phase)
+  else if (nim && phase === 'single-fixture') {
+    const { runFixture } = await import('./single.js')
+    const { fakeChannel } = await import('./single_fixture.js')
+    await runFixture(JSON.parse(process.argv[5]), BigInt(process.argv[6]), async signal => {
+      signal.addEventListener('abort', () => process.stdin.destroy(), { once: true })
+      return receive(maxRequest)
+    }, line => write(line, maxReply), fakeChannel(async () => synthetic(43, 'Medición local 🧪')))
+  } else if (phase === 'success' || phase === '429' || (nim && ['202', 'duplicate', 'invalid', 'cancel', 'eof'].includes(phase))) await broker(phase)
   else if (phase === 'negative') await negatives()
   else throw new Error('STOP')
 } finally {
