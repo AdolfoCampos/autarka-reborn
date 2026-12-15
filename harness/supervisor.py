@@ -1,4 +1,4 @@
-"""Un único ensayo. Sin autorización real en esta revisión."""
+"""Ensayo único vinculado al permiso ya preparado. Issue #20, comentario 7742488251."""
 from contextlib import contextmanager
 import hashlib
 import ipaddress
@@ -23,9 +23,9 @@ from guard import require
 from single_check import issue, issue_fixture
 
 HOST = 'integrate.api.nvidia.com'
-# Solo se pueden fijar en revisiones posteriores de EXECUTION.
+# Referencia externa de EXECUTION, nunca derivada del estado encontrado.
 APPROVED_ID = 'd13a24d764feaab86a3a5d227db5f1a3'
-APPROVED_REFERENCE_SHA256 = None
+APPROVED_REFERENCE_SHA256 = '453a3d614644eed04c0f74e07bf3549d43ec2211ac8f6bec441171562fec0211'
 
 
 def private(path, directory=False):
@@ -36,6 +36,7 @@ def private(path, directory=False):
 
 
 def prepare(home, identity):
+    require(identity != APPROVED_ID, 'preparación cerrada para el ensayo aprobado')
     private(home, True)
     require(not any(home.iterdir()), 'directorio ocupado')
     (home/'fixture').write_bytes(secrets.token_bytes(32))
@@ -228,10 +229,12 @@ def stop(*_):
 
 
 def launch(mode, restrict):
-    real = mode in ('--transport-prepare', '--transport-real')
+    if mode not in ('--transport-check', '--transport-wsl', '--transport-real'):
+        raise SystemExit('STOP: preparación cerrada o modo desconocido')
+    real = mode == '--transport-real'
     wsl = mode != '--transport-check'
-    if real and (not APPROVED_ID or mode == '--transport-real' and not APPROVED_REFERENCE_SHA256):
-        raise SystemExit('STOP: sin autorización específica, sin entrada ni red')
+    if real:
+        approved()
     started = time.monotonic_ns()
     preflight(wsl)
     require(not any(int(line.split()[1], 16) for line in Path('/proc/self/status').read_text().splitlines()
@@ -248,11 +251,6 @@ def launch(mode, restrict):
                 not sp.check_output(['git', 'status', '--porcelain']), 'revisión')
         home = Path.home().resolve()/('reborn-'+APPROVED_ID[:8])
         require(not home.is_relative_to(Path.cwd().parent), 'estado en repo')
-        if mode == '--transport-prepare':
-            home.mkdir(mode=0o700)
-            print('Referencia', APPROVED_ID, prepare(home, APPROVED_ID))
-            return
-        approved()
         result = 'STOP'
         try:
             with claim(home, APPROVED_ID, APPROVED_REFERENCE_SHA256, sha) as reference:
