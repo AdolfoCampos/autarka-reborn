@@ -267,3 +267,42 @@ La prueba de sistema operativo usa una capacidad concreta. Un supervisor de conf
 1. Antes de tráfico, verificar por lectura cuenta Developer gratuita, límites y actividad visibles, privacidad y ausencia de cargos pendientes relevantes de Groq. Registrar lo desconocido. Conservar su atribución histórica parcial. Solo datos ficticios públicos, sin socios ni contratación. STOP ante duda económica o de privacidad.
 2. Con autorización independiente de diagnóstico, verificar en WSL la restricción por descriptor. Preparar un único socket desde el supervisor confiable a la IP temporal resuelta por vía autorizada para el host fijo y puerto 443. Cotejar el par antes de transferirlo al broker, cerrar la copia del supervisor y conservar seccomp sin nuevas conexiones ni DNS del broker. Verificar TLS, hostname, SNI y cadena con confianza predeterminada, sin clave ni POST. Una IP compartida no identifica al proveedor. Si la restricción no se acredita, detenerse y elevar a DIRECCIÓN antes de ampliar el alcance.
 3. Solo tras revisión del resultado y autorización expresa del fundador para generar, custodiar y revocar una clave y hacer un POST gratuito, sustituir en una revisión separada el bloqueo de conexión y los dobles por el canal TLS verificado, el permiso persistente y la custodia local. No hay interruptor de activación en este cambio. Registrar hora, versión, identidad de ensayo, HTTP, latencia, tokens, reserva, resultado y revocación. Conciliar actividad y coste antes y después incluso si falla. Presupuesto incremental $0 MXN. El primer intento no libera R-002.
+
+## R-001.5 · Integración de transporte single y custodia
+
+[Encargo 7732991738](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7732991738) · [Perfil ratificado](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7732184581). Esta sección actualiza los pendientes de #29. El [diagnóstico externo](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7732955840) agotó su autorización. **No repetirlo. La primera inferencia sigue bloqueada.**
+
+### Reproducción focal
+
+Desde la raíz del checkout revisado con el grafo ya instalado, como usuario ordinario en Cloud, ejecutar
+
+```sh
+cd harness
+python3 -Bu check.py --transport-check
+```
+
+Solo en WSL después de revisión de EXECUTION, con los requisitos anteriores de systemd 259, checkout y HOME bajo /home, Node local fijado y autorización de sudo vigente para la unidad transitoria, ejecutar desde la raíz
+
+```sh
+cd harness
+python3 -Bu check.py --transport-wsl
+```
+
+No anteponer sudo. Se reutilizan service, pair, la retirada de unidad y las propiedades anteriores, con RuntimeMaxSec=180s. Solo el positivo lanza una unidad single en WSL. Exigir Guard OK modo=single, cierre y retirada de esa unidad. Cloud comprueba construcción y ejecuta el agente staged bajo seccomp con el mismo UID. No acredita DynamicUser. Ambos modos comprueban referencias, tipos, DEPS y pin de Node. El inventario se obtiene con el turno sintético anterior. Los 523 archivos incluyen la guarda y calibration.js modificados. La importación dinámica del broker nunca se ejecuta en el agente. Ni transport.js ni single.js ni el supervisor entran al staging.
+
+El servidor efímero en 127.0.0.1 verifica SNI, una conexión, los bytes exactos del único POST y estado spent con reserva 1536 antes de responder. Usa certificado autofirmado efímero, confianza exclusiva de loopback y token aleatorio generado en memoria. El positivo exige texto completo por eventos del agente y registro funcional, además de HTTP 200. Los negativos de transporte usan un emisor mínimo de la misma línea del SDK. Exigir cero POST ante cadena o nombre incorrectos, un POST sin repetición ante 202, 302, 429, duplicidad, framing contradictorio, exceso, truncamiento, doble respuesta y cancelación. Solo el negativo de cancelación adelanta el origen monotónico. El servidor comprueba cierre local, sin inferir cancelación remota. Se ensayan terminal ficticia, interrupción, inyección, par incorrecto, socket extra, referencia inválida y reinicio en otro proceso. El estado ficticio se conserva hasta el cotejo y se retira al salir. Ante SIGKILL inspeccionar los restos exactos y la unidad como arriba.
+
+### Frontera y estado
+
+El supervisor ordinario y el broker son de confianza. En el recorrido futuro se resuelve una vez integrate.api.nvidia.com, se exige una primera IPv4 pública y se conecta una vez al puerto 443. Sin IP permanente ni fallback. El supervisor cierra su copia antes de escribir el pipe de custodia. El receptor comprueba seccomp, NoNewPrivs, cuatro pipes distintos, un socket, descriptores internos de libuv y par. Se conserva la denegación de socket, socketpair, connect, bind e io_uring_setup y se añaden restricciones de acceso entre procesos y namespaces. El agente solo recibe sus pipes habituales. La frontera presupone host, supervisor, broker y propietario íntegros. No es un firewall universal.
+
+El broker usa TLS con SNI y verificación de cadena y nombre. La ruta real conserva confianza predeterminada. node:http usa createConnection sobre ese mismo TLSSocket, sin pool, proxy, redirección, polling o reintento. Solo HTTP/1.1, cabeceras hasta 8192 bytes, SSE hasta 32768 con longitud explícita o chunked. Un fallo de framing puede dejar HTTP desconocido. Se conserva el contrato exacto de mensajes, estimación, max_tokens, razonamiento, uso y SSE de #29. El plazo global de 180 s incluye compilación, staging, espera de terminal y TCP. TCP tiene además un límite de 30 s. La llamada de 30 s incluye TLS, POST y lectura. El límite global del supervisor prevalece sobre el de la unidad.
+
+El directorio privado futuro es ~/reborn- seguido de los ocho primeros hexadecimales del ID. Contiene fixture sin credenciales, referencia independiente, marcador exclusivo attempt y resultado saneado. state/ (0700) contiene exclusivamente nim-single.sqlite (0600), comprobada por supervisor y broker. La guarda prueba denegación de lectura y escritura de esa ruta exacta y del fixture hermano de state/. El marcador se sincroniza antes de preparar el recorrido y permanece tras caída. SQLite reserva transaccionalmente antes de TLS. Un STOP previo cierra sin reserva. Una caída puede dejar el marcador sin informe final. Nunca restaurar, regenerar ni reutilizar el permiso. El informe de SQLite es una medición. Solo el resultado del supervisor tras salida del agente y limpieza acredita entrega funcional.
+
+### Activación futura, no concedida
+
+1. EXECUTION debe revisar el PR y la reproducción WSL. Mantener el [cierre documental Groq](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7732775756) condicionado a ausencia de cargos relevantes y el [preflight NVIDIA](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7732864464). Cuotas restantes y atribución desconocidas. Solo Developer gratuito, datos ficticios públicos y $0 MXN. STOP ante duda económica, de privacidad o de disponibilidad. La estimación y la semántica inclusiva de salida siguen siendo supuestos documentales.
+2. Solo con autorización específica del fundador para identidad, generación, custodia, un POST y revocación, fijar en revisión el ID único de 32 hexadecimales en APPROVED_ID. Desde harness en WSL, el comando futuro de preparación es `python3 -Bu check.py --transport-prepare`. Registrar externamente ID y SHA-256 de referencia. Nunca reconstruirlos desde una BD encontrada.
+3. Solo tras cotejo de EXECUTION de esa referencia y del código exacto, fijar APPROVED_REFERENCE_SHA256 y sustituir el STOP de connected() por la comprobación del ensayo aprobado en el receptor. El comando futuro desde harness es `python3 -Bu check.py --transport-real`. Ambos comandos dan STOP en esta revisión antes de solicitar entrada o abrir red. Ninguna variable, fixture, clave o BD levanta las barreras.
+4. La entrada futura por /dev/tty admite 16 a 256 caracteres ASCII de token, sin eco. No usar argv, entorno, archivos, chat ni captura de portapapeles. Supervisor y broker limpian buffers y cierran el canal antes de procesar mensajes. No se garantiza borrado físico de strings o copias del runtime. Revocar manualmente de inmediato en el portal NVIDIA incluso ante STOP, comprobar revocación y conciliar métricas con actividad y coste accesibles. Registrar limitaciones sin publicar secretos ni contenido. No repetir el envío. R-002 sigue pendiente.

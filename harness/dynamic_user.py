@@ -248,15 +248,19 @@ def retire(unit):
         require(absent(unit), 'unidad pendiente')
 
 
-def pair(broker, agent, env, restrict, unit=None, timeout=35, mode=None):
+def pair(broker, agent, env, restrict, unit=None, timeout=35, mode=None, *, pass_fds=(), handoff=None, deadline=None):
     expires = time.monotonic() + 180 if mode == 'single' else None
+    if deadline is not None:
+        expires = min(expires, deadline)
     child = peer = None
     logs = (bytearray(), bytearray())
     cleanup = []
     failure = ''
     phase = 'inicio-broker'
     try:
-        peer = sp.Popen(broker, env=env, preexec_fn=restrict, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE)
+        peer = sp.Popen(broker, env=env, pass_fds=pass_fds, preexec_fn=restrict, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE)
+        if handoff:
+            handoff()
         phase = 'inicio-agente'
         cmd = agent(peer.pid)
         child = sp.Popen(cmd, stdin=peer.stdout, stdout=peer.stdin, stderr=sp.PIPE, cwd='/' if unit else None,

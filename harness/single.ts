@@ -1,4 +1,4 @@
-// Preparación offline de #20. Sin cliente HTTP, DNS, entrada de claves ni permisos implícitos.
+// Núcleo single compartido. La ruta real exige revisión independiente.
 import { createHash, randomBytes } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -15,7 +15,7 @@ export function connected(): never {
   throw new Error('STOP: conexión real no autorizada')
 }
 
-// Referencia externa de prueba. Nunca adoptar la identidad de la BD encontrada al iniciar.
+// Referencia externa. Nunca adoptar la identidad de la BD encontrada al iniciar.
 export type Ticket = { id: string, directory: string, device: string, inode: string, sha256: string }
 
 function state(ticket: Ticket) {
@@ -82,9 +82,36 @@ function serialize(token: string) {
   ].join('\r\n'))
 }
 
-// Un solo receptor de prueba, sin red ni argumentos de conexión procedentes del agente.
-export async function runFixture(ticket: Ticket, started: bigint, receive: (signal: AbortSignal) => Promise<string>,
-                                 deliver: (line: string) => void, channel: Channel) {
+type Transport = {
+  credential: () => string,
+  exchange: (token: string, signal: AbortSignal) => Promise<Response>,
+}
+
+export function runFixture(ticket: Ticket, started: bigint, receive: (signal: AbortSignal) => Promise<string>,
+                           deliver: (line: string) => void, channel: Channel) {
+  function verify() {
+    checkRoute(request, channel.address, channel.port)
+    checkPeer(channel.authorized, channel.certificate)
+  }
+  return runSingle(ticket, started, receive, deliver, {
+    credential: () => randomBytes(32).toString('hex'),
+    async exchange(token, signal) {
+      verify()
+      const wire = serialize(token)
+      const clear = () => { wire.fill(0) }
+      signal.addEventListener('abort', clear, { once: true })
+      try {
+        return await channel.exchange(wire, signal)
+      } finally {
+        signal.removeEventListener('abort', clear)
+        clear()
+      }
+    },
+  }, verify)
+}
+
+export async function runSingle(ticket: Ticket, started: bigint, receive: (signal: AbortSignal) => Promise<string>,
+                                deliver: (line: string) => void, transport: Transport, verify = () => {}) {
   let permit: ReturnType<typeof state>
   try {
     permit = state(ticket)
@@ -95,7 +122,6 @@ export async function runFixture(ticket: Ticket, started: bigint, receive: (sign
   let result = 'STOP'
   let output = ''
   let token = ''
-  let wire: Buffer | undefined
   let callStart: number | null = null
   const abort = new AbortController()
   const remaining = () => profile.global - Number(process.hrtime.bigint() - started) / 1e6
@@ -103,27 +129,15 @@ export async function runFixture(ticket: Ticket, started: bigint, receive: (sign
   const cancel = () => trial?.cancel()
   abort.signal.addEventListener('abort', cancel)
   try {
-    checkRoute(request, channel.address, channel.port)
-    checkPeer(channel.authorized, channel.certificate)
+    verify()
     trial = new OfflineTrial(async signal => {
       callStart = performance.now()
       requireValid(permit.db.prepare("UPDATE trials SET started_ms=? WHERE id=? AND state='spent' AND reserved=1536")
         .run(Date.now(), permit.id).changes === 1)
-      // Señuelo generado únicamente dentro del broker después de reservar.
-      token = randomBytes(32).toString('hex')
-      wire = serialize(token)
-      const clear = () => { wire?.fill(0) }
-      signal.addEventListener('abort', clear, { once: true })
-      try {
-        signal.throwIfAborted()
-        requireValid(remaining() > 0)
-        checkRoute(request, channel.address, channel.port)
-        checkPeer(channel.authorized, channel.certificate)
-        return await channel.exchange(wire, signal)
-      } finally {
-        signal.removeEventListener('abort', clear)
-        clear()
-      }
+      signal.throwIfAborted()
+      requireValid(remaining() > 0)
+      token = transport.credential()
+      return transport.exchange(token, signal)
     }, actual => {
       const json = JSON.stringify(actual)
       const size = Buffer.byteLength(json)
@@ -146,7 +160,6 @@ export async function runFixture(ticket: Ticket, started: bigint, receive: (sign
     // Nunca propagar excepciones de transporte o datos de entrada.
   } finally {
     token = ''
-    wire?.fill(0)
     clearTimeout(timer)
     abort.signal.removeEventListener('abort', cancel)
     try {
