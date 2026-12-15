@@ -1,4 +1,4 @@
-"""A2: solo preparación del segundo permiso. Issue #20, comentario 7743853498."""
+"""B2: activación exclusiva del segundo permiso. Issue #20, comentario 7744197105."""
 from contextlib import contextmanager
 import hashlib
 import ipaddress
@@ -25,7 +25,7 @@ from single_check import issue, issue_fixture
 HOST = 'integrate.api.nvidia.com'
 CLOSED_ID = 'd13a24d764feaab86a3a5d227db5f1a3'
 APPROVED_ID = '113db2b513e441658a562a0a698ab056'
-APPROVED_REFERENCE_SHA256 = None
+APPROVED_REFERENCE_SHA256 = 'd41423f52599f6b80cea904d1133c5b9ebfb809796755727b225965ef3e72608'
 
 
 def private(path, directory=False):
