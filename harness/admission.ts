@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 
 export const profile = Object.freeze({ gap: 65000, call: 30000, global: 180000 })
 type Options = {
+  nim?: boolean
   calibration?: boolean
   native?: { gap: number, call: number, global: number }
   permit?: { db: DatabaseSync, id: string }
@@ -10,6 +11,9 @@ type Options = {
 // Exclusivo del proceso de prueba. Nunca delegar en fetch ni aceptar una clave real.
 export const target = 'https://api.groq.com/openai/v1/chat/completions'
 export const modelId = 'openai/gpt-oss-120b'
+export const nimModel = 'nvidia/nemotron-3.5-lightning-30b-a3b'
+export const nimTarget = 'https://integrate.api.nvidia.com/v1/chat/completions'
+export const reasoningBudget = 128
 export const fixture = 'invalid-offline-fixture'
 
 type Transport = (signal: AbortSignal) => Response | Promise<Response>
@@ -47,21 +51,23 @@ type Metric = {
 }
 
 // Subconjunto SSE deliberadamente estricto. Validar antes de entregar al SDK.
-async function readStream(response: Response, signal: AbortSignal, metric: Metric) {
+async function readStream(response: Response, signal: AbortSignal, metric: Metric, nim = false) {
   check(!response.redirected && response.status === 200 && response.body &&
     response.headers.get('content-type') === 'text/event-stream', 'respuesta')
   const reader = response.body.getReader()
   const cancel = () => { void reader.cancel().catch(() => {}) }
   signal.addEventListener('abort', cancel)
   let raw = ''
+  let size = 0
   const decoder = new TextDecoder('utf-8', { fatal: true })
   try {
     for (;;) {
       const { value, done } = await reader.read()
       signal.throwIfAborted()
       if (done) break
+      size += value.byteLength
+      check(size <= 32768, 'tamaño')
       raw += decoder.decode(value, { stream: true })
-      check(raw.length <= 32768, 'tamaño')
     }
     raw += decoder.decode()
   } finally {
@@ -74,23 +80,47 @@ async function readStream(response: Response, signal: AbortSignal, metric: Metri
   if (complete) frames.pop()
   let text = ''
   let usage
+  let finish: string | undefined
+  let sawRole = false
   for (const frame of frames) {
+    if (nim && usage) {
+      // Una segunda declaración hace ambiguo el uso del intento.
+      Object.assign(metric, { input: null, output: null, total: null, reasoning: null, difference: null })
+    }
     check(!usage && frame.startsWith('data: '), 'evento')
     const data = JSON.parse(frame.slice(6))
-    check(data.model === modelId && !data.error && Array.isArray(data.choices) &&
-      data.choices.length === 1, 'modelo de respuesta')
-    const choice = data.choices[0]
-    const delta = choice.delta
-    check(choice.index === 0 && delta && typeof delta === 'object' && !Array.isArray(delta) &&
-      Object.keys(delta).every(k => k === 'content' || k === 'role') &&
-      (delta.role === undefined || delta.role === 'assistant') &&
-      (delta.content == null || typeof delta.content === 'string'), 'delta')
-    text += delta.content ?? ''
-    if (choice.finish_reason == null) {
-      check(!data.x_groq, 'uso anticipado')
-      continue
+    check(data.model === (nim ? nimModel : modelId) && !data.error && Array.isArray(data.choices),
+      'modelo de respuesta')
+    if (nim) {
+      check(Object.keys(data).every(k => ['id', 'object', 'created', 'model', 'choices', 'usage'].includes(k)),
+        'esquema NIM')
     }
-    usage = data.x_groq?.usage
+    if (nim && finish !== undefined) {
+      // Fixture compatible con un evento final de uso separado.
+      check(data.choices.length === 0, 'evento tras fin')
+    } else {
+      check(data.choices.length === 1, 'opciones')
+      const choice = data.choices[0]
+      const delta = choice.delta
+      check(choice.index === 0 && delta && typeof delta === 'object' && !Array.isArray(delta) &&
+        Object.keys(delta).every(k => k === 'content' || k === 'role') &&
+        (delta.role === undefined || delta.role === 'assistant') &&
+        (delta.content == null || typeof delta.content === 'string'), 'delta')
+      if (nim) {
+        check(Object.keys(choice).every(k => ['index', 'delta', 'finish_reason'].includes(k)) &&
+          (delta.role === undefined || (!sawRole && !text && delta.role === 'assistant')) &&
+          (delta.content == null || delta.content.isWellFormed()), 'opción NIM')
+        if (delta.role !== undefined) sawRole = true
+      }
+      text += delta.content ?? ''
+      if (choice.finish_reason == null) {
+        check(nim ? data.usage == null : !data.x_groq, 'uso anticipado')
+        continue
+      }
+      finish = choice.finish_reason
+      if (nim && data.usage == null) continue
+    }
+    usage = nim ? data.usage : data.x_groq?.usage
     check(usage, 'sin uso')
     const { prompt_tokens: input, completion_tokens: output, total_tokens: total } = usage
     const reasoning = usage.completion_tokens_details?.reasoning_tokens ?? null
@@ -99,7 +129,8 @@ async function readStream(response: Response, signal: AbortSignal, metric: Metri
       (reasoning === null || (Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= output)), 'uso')
     // Una medición coherente sigue siendo evidencia aunque exceda el presupuesto.
     Object.assign(metric, { input, output, total, reasoning, difference: input - metric.estimate })
-    check(choice.finish_reason === 'stop', 'truncamiento')
+    check(finish === 'stop', 'truncamiento')
+    if (nim) check(reasoning !== null && reasoning <= reasoningBudget, 'presupuesto de razonamiento')
     check(input <= 1024 && output <= 512, 'límites')
   }
   check(complete && text && usage, 'incompleto')
@@ -189,14 +220,14 @@ export class OfflineTrial {
       this.#permit = ''
       this.#busy = true
       check(!this.#starts.length || this.#now - this.#starts.at(-1)! >= this.#limits.gap, 'ritmo')
-      check(url === target && init?.method === 'POST' &&
+      check(url === (this.options.nim ? nimTarget : target) && init?.method === 'POST' &&
         (init.redirect ?? 'error') === 'error' && typeof init.body === 'string', 'destino')
       const headers = new Headers(init.headers)
       check(headers.get('authorization') === 'Bearer ' + fixture &&
         headers.get('content-type') === 'application/json', 'cabeceras')
       const body = JSON.parse(init.body)
       check(exactKeys(body, ['model', 'messages', 'stream', 'max_tokens']) &&
-        body.model === modelId && body.stream === true && body.max_tokens === 512, 'cuerpo')
+        body.model === (this.options.nim ? nimModel : modelId) && body.stream === true && body.max_tokens === 512, 'cuerpo')
       const messages: Message[] = body.messages
       const expected = this.#history.length ? [...this.#history.map(m => m.role), 'user'] : ['system', 'user']
       check(Array.isArray(messages) && messages.length === expected.length &&
@@ -228,10 +259,10 @@ export class OfflineTrial {
         const response = await send(this.transport, signal)
         signal.throwIfAborted()
         metric.http = response.status
-        const { raw, text } = await readStream(response, signal, metric)
+        const { raw, text } = await readStream(response, signal, metric, this.options.nim)
         this.#arm()
         signal.throwIfAborted()
-        if (this.options.calibration) {
+        if (this.options.calibration || this.options.nim) {
           check(metric.difference === 0, 'discrepancia de calibración')
           check(this.#metrics.reduce((sum, m) => sum + (m.total ?? Infinity), 0) <= 3072, 'uso acumulado')
         }

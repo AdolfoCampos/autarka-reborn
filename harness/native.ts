@@ -1,13 +1,13 @@
-import { fixture, modelId } from './admission.js'
+import { fixture, modelId, nimModel } from './admission.js'
 
 // Importar dinámicamente después de sustituir fetch en el proceso de prueba.
-export async function createLocal() {
+export async function createLocal(nim = false) {
   const { Agent } = await import('@mastra/core/agent')
   const { AgentController } = await import('@mastra/core/agent-controller')
   const { Mastra } = await import('@mastra/core/mastra')
   const { InMemoryStore } = await import('@mastra/core/storage')
   const { Memory } = await import('@mastra/memory')
-  const model = { providerId: 'groq', modelId, apiKey: fixture, api: 'chat' as const }
+  const model = { providerId: nim ? 'nvidia' : 'groq', modelId: nim ? nimModel : modelId, apiKey: fixture, api: 'chat' as const }
   const storage = new InMemoryStore()
   const memory = new Memory({ storage, options: {
     lastMessages: 6, generateTitle: false, semanticRecall: false,
