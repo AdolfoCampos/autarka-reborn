@@ -309,11 +309,17 @@ El directorio privado es ~/reborn- seguido de los ocho primeros hexadecimales de
 
 ### B2 · Segundo permiso consumido y cerrado
 
-El operador completó [A2](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7743853498) en WSL. **La preparación está cerrada.** [B2](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7744197105) vincula exclusivamente el ID `113db2b513e441658a562a0a698ab056` y la huella SHA-256 original de la referencia. No regenerar el permiso ni tocar el directorio del primer ensayo.
+El operador completó [A2](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7743853498) en WSL. **La preparación está cerrada.** [B2](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7744197105) vinculó exclusivamente el ID `113db2b513e441658a562a0a698ab056` y la huella SHA-256 original de la referencia. No regenerar el permiso ni tocar el directorio del primer ensayo.
 
 **No volver a ejecutar ni preparar.** El [segundo intento](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7744809202) terminó en HTTP 200 y STOP con USAGE_MISSING. La reserva de 1536 no acredita consumo. El operador confirmó la retirada de la clave. Se ratificó el cierre económico documental limitado con coste y uso exactos desconocidos.
 
 La entrada por /dev/tty admite 16 a 256 caracteres ASCII de token, sin eco. No usar argv, entorno, archivos, chat ni captura de portapapeles. Supervisor y broker limpian buffers y cierran el canal antes de procesar mensajes. No se garantiza borrado físico de strings o copias del runtime. Revocar manualmente de inmediato en el portal NVIDIA incluso ante STOP, comprobar revocación y conciliar métricas con actividad y coste accesibles. Registrar limitaciones sin publicar secretos ni contenido. No repetir el envío. R-002 sigue pendiente.
+
+### A3 · Ensayo 003, solo preparación
+
+[Encargo A3](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7745633611). Los permisos 001 y 002 siguen cerrados. Preservar íntegros ambos directorios. El supervisor y el receptor bloquean la ejecución hasta que B3 vincule la huella original. No generar clave.
+
+Tras revisión e integración por EXECUTION, el operador WSL ejecutará una sola vez desde harness `python3 -Bu check.py --transport-prepare` con el pin local, usuario ordinario y checkout limpio. Solo se admite `8e3a4c45e2574591881d7dc251aac721` en `~/reborn-8e3a4c45`. En la misma intervención, cotejar en solo lectura el ID y SHA-256 de los bytes originales de reference, directorios 0700, archivos 0600, fila SQLite `ready/0/null/null` y ausencia de attempt y result. Ante fallo, preservar el estado sin regenerarlo.
 
 ### Validación SSE single y diagnóstico offline
 
@@ -325,7 +331,7 @@ Desde harness con el grafo instalado, ejecutar `python3 -Bu check.py --single-ss
 
 ### Adaptación JSON single · Solo pruebas offline
 
-[Encargo 7745047016](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7745047016) y [dictamen 7744873352](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7744873352). No hay tercer permiso. Los ejemplos anteriores con streaming externo corresponden a revisiones históricas.
+[Encargo 7745047016](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7745047016) y [dictamen 7744873352](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7744873352). Los ejemplos anteriores con streaming externo corresponden a revisiones históricas.
 
 El SDK sigue solicitando `stream=true` por IPC. El broker construye un único POST fijo con `stream=false` y `Accept: application/json`, sin stream_options, negociación ni reintentos. Solo se admite un Content-Type de valor exacto `application/json`, sin parámetros, según el tipo documentado para el [modelo alojado](https://docs.api.nvidia.com/nim/reference/nvidia-nemotron-3-5-lightning-30b-a3b-infer). El framing HTTP puede ser chunked sin que haya eventos externos. El broker valida todo el JSON antes de adaptar el texto íntegro y el fin observado al SSE local de Mastra. El SDK no necesita un evento de uso. Las cifras validadas quedan en la medición. El parser SSE de single se conserva solo para fixtures inyectados, sin selección por respuesta externa.
 

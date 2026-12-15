@@ -23,9 +23,9 @@ from guard import require
 from single_check import issue, issue_fixture
 
 HOST = 'integrate.api.nvidia.com'
-CLOSED_ID = 'd13a24d764feaab86a3a5d227db5f1a3'
-APPROVED_ID = '113db2b513e441658a562a0a698ab056'
-APPROVED_REFERENCE_SHA256 = 'd41423f52599f6b80cea904d1133c5b9ebfb809796755727b225965ef3e72608'
+CLOSED_IDS = ('d13a24d764feaab86a3a5d227db5f1a3', '113db2b513e441658a562a0a698ab056')
+APPROVED_ID = '8e3a4c45e2574591881d7dc251aac721'
+APPROVED_REFERENCE_SHA256 = None
 
 
 def private(path, directory=False):
@@ -36,13 +36,14 @@ def private(path, directory=False):
 
 
 def prepare(home, identity):
-    require(identity != CLOSED_ID and home.name != 'reborn-'+CLOSED_ID[:8], 'ensayo cerrado')
+    require(identity not in CLOSED_IDS and
+            all('reborn-'+closed[:8] not in home.parts for closed in CLOSED_IDS), 'ensayo cerrado')
     if identity == APPROVED_ID:
         require(APPROVED_REFERENCE_SHA256 is None and
                 home == Path.home().resolve()/('reborn-'+APPROVED_ID[:8]), 'preparación no autorizada')
         home.mkdir(mode=0o700)  # Exclusivo incluso si quedó vacío tras un fallo.
     else:
-        require(home.name != 'reborn-'+APPROVED_ID[:8], 'fixture en directorio reservado')
+        require('reborn-'+APPROVED_ID[:8] not in home.parts, 'fixture en directorio reservado')
     private(home, True)
     require(not any(home.iterdir()), 'directorio ocupado')
     with (home/'fixture').open('xb') as fixture:
