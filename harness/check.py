@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(dir='.') as tmp, socket.socket() as listener:
         print('Prueba aislada:', case)
         subprocess.run([*calibration, 'negative', '-', case], env=env, preexec_fn=restrict,
                        check=True, timeout=15, stdin=subprocess.DEVNULL)
-        for mode in ['success', '429'] + (['202'] if case == 'nim' else []):
+        for mode in ['success', '429'] + (['202', 'duplicate'] if case == 'nim' else []):
             with subprocess.Popen([*calibration, mode, '-', case], env=env, preexec_fn=restrict,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE) as broker:
                 try:

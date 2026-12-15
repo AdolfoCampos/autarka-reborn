@@ -50,6 +50,22 @@ type Metric = {
   total: number | null, reasoning: number | null, difference: number | null,
 }
 
+// JSON.parse ya validó la sintaxis, pero conserva solo la última clave repetida.
+// Recorrer las cadenas completas evita interpretar el contenido de un delta como claves.
+function checkNimKeys(json: string) {
+  const objects: Set<string>[] = []
+  for (const [token, key, colon] of json.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}]/g)) {
+    if (token === '{') objects.push(new Set())
+    else if (token === '}') objects.pop()
+    else if (colon) {
+      const keys = objects.at(-1)!
+      const name = JSON.parse(key)
+      check(!keys.has(name), 'clave NIM duplicada')
+      keys.add(name)
+    }
+  }
+}
+
 // Subconjunto SSE deliberadamente estricto. Validar antes de entregar al SDK.
 async function readStream(response: Response, signal: AbortSignal, metric: Metric, nim = false) {
   check(!response.redirected && response.status === 200 && response.body &&
@@ -88,7 +104,9 @@ async function readStream(response: Response, signal: AbortSignal, metric: Metri
       Object.assign(metric, { input: null, output: null, total: null, reasoning: null, difference: null })
     }
     check(!usage && frame.startsWith('data: '), 'evento')
-    const data = JSON.parse(frame.slice(6))
+    const json = frame.slice(6)
+    const data = JSON.parse(json)
+    if (nim) checkNimKeys(json)
     check(data.model === (nim ? nimModel : modelId) && !data.error && Array.isArray(data.choices),
       'modelo de respuesta')
     if (nim) {

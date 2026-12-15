@@ -110,6 +110,12 @@ function synthetic(input: number, text = reply, output = 512, reasoning = nim ? 
   return new Response('data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n', { headers })
 }
 
+function assertAmbiguousUsage(trial: OfflineTrial) {
+  assert.ok(trial.stopped && trial.reserved === 1536)
+  assert.deepEqual(trial.metrics, [{ bytes: 76, estimate: 588, reserved: 1536, http: 200,
+    status: 'STOP', input: null, output: null, total: null, reasoning: null, difference: null }])
+}
+
 async function broker(mode: string) {
   console.error('Intermediario sin sockets EPERM.')
   const db = new DatabaseSync(join(process.env.HOME!, (nim ? 'nim-' : '') + mode + '.sqlite'))
@@ -130,6 +136,12 @@ async function broker(mode: string) {
     } : { model: 'openai/gpt-oss-120b', messages,
       stream: true, max_completion_tokens: 512, reasoning_effort: 'low', include_reasoning: false }))
     requireValid(db.prepare('SELECT reserved FROM trials').get()?.reserved === calls * 1536)
+    if (mode === 'duplicate') {
+      const excessive = { prompt_tokens: 1025, completion_tokens: 512, total_tokens: 1537,
+        completion_tokens_details: { reasoning_tokens: 128 } }
+      return synthetic(588).text().then(raw => new Response(
+        raw.replace('"usage":', '"usage":' + JSON.stringify(excessive) + ',"usage":'), { headers }))
+    }
     if (mode === '202') return new Response(null, { status: 202 })
     if (mode === '429') return new Response(null, { status: 429, headers: { 'Retry-After': '1' } })
     return synthetic(bytes(messages) + 512)
@@ -146,7 +158,10 @@ async function broker(mode: string) {
       }
       if (mode !== 'success') {
         await assert.rejects(accept(line), /STOP/)
-        assert.ok(trial.stopped && calls === 1 && trial.metrics[0]?.http === Number(mode))
+        assert.ok(trial.stopped && calls === 1)
+        if (mode === 'duplicate') {
+          assertAmbiguousUsage(trial)
+        } else assert.equal(trial.metrics[0]?.http, Number(mode))
         write('STOP', maxReply)
         return
       }
@@ -337,6 +352,29 @@ async function nimNegatives(line: string) {
   }
   const raw = await synthetic(588).text()
   const frames = raw.trim().split('\n\n')
+  // Las comillas y llaves dentro del texto no declaran propiedades.
+  const quoted = intermediary(() => synthetic(588, 'sí {"usage":1,"usage":2}'))
+  await quoted.accept(line)
+  assert.equal(quoted.trial.metrics[0].status, 'OK')
+  const duplicates = {
+    usage: null, prompt_tokens: 1025, completion_tokens: 513, total_tokens: 1537,
+    completion_tokens_details: { reasoning_tokens: 129 }, reasoning_tokens: 129,
+  }
+  for (const [key, invalid] of Object.entries(duplicates)) {
+    const escaped = '\\u' + key.charCodeAt(0).toString(16).padStart(4, '0') + key.slice(1)
+    for (const name of [key, escaped]) {
+      const field = JSON.stringify(key) + ':'
+      const candidate = raw.replace(field, '"' + name + '" : ' + JSON.stringify(invalid) + ', ' + field)
+      assert.notEqual(candidate, raw)
+      let calls = 0
+      const gate = intermediary(() => { calls++; return new Response(candidate, { headers }) })
+      await assert.rejects(gate.accept(line), /STOP/)
+      await assert.rejects(gate.accept(line), /STOP/)
+      assert.equal(calls, 1)
+      assertAmbiguousUsage(gate.trial)
+    }
+  }
+  console.error('NIM: 12 duplicados literales o escapados con último valor válido, STOP y uso null.')
   const malformed = [
     raw.replace(modelId, 'otro'), raw.replace('assistant', 'user'),
     raw.replace('"content"', '"tool_calls"'), raw.replace('"content"', '"reasoning_content"'),
@@ -398,7 +436,7 @@ const [, , phase, mode] = process.argv
 try {
   await denySockets()
   if (phase === 'agent') await agent(mode)
-  else if (phase === 'success' || phase === '429' || (nim && phase === '202')) await broker(phase)
+  else if (phase === 'success' || phase === '429' || (nim && (phase === '202' || phase === 'duplicate'))) await broker(phase)
   else if (phase === 'negative') await negatives()
   else throw new Error('STOP')
 } finally {
