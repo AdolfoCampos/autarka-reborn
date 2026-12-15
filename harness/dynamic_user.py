@@ -15,7 +15,8 @@ import time
 
 from guard import ENV, MODES, ROOT, digest, require
 
-NODE = 'acbe4b8d9153b841ed0697cbfc4f93e767386620edb745ab9358306c0a6f31aa'
+NODE_CLOUD = 'acbe4b8d9153b841ed0697cbfc4f93e767386620edb745ab9358306c0a6f31aa'
+NODE_WSL = 'a7ec1b37e6ff9d187e4198c5b6df9a4eb1c74dd31804fb3bac55cc4ceca1ac01'
 DEPS = 'e907660aed109225d40e6b54c7d541d5e4b12adfd5fa16745c685ff589090dcf'
 HOST = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}
 PROPERTIES = (
@@ -45,13 +46,22 @@ process.on('exit', () => writeFileSync(process.env.HOME+'/files.json', JSON.stri
 """
 
 
+def check_node_digest(observed, local):
+    require(type(local) is bool, 'modo Node desconocido')
+    require(observed == (NODE_WSL if local else NODE_CLOUD), 'SHA-256 de Node v24.22.3 inesperado')
+
+
+def verify_node(path, local):
+    with path.open('rb') as src:
+        check_node_digest(hashlib.file_digest(src, 'sha256').hexdigest(), local)
+
+
 def preflight(local):
     os.umask(0o077)
     require(os.getuid() == os.geteuid() != 0 and os.getgid() == os.getegid() != 0, 'usuario')
     require(os.uname().machine == 'x86_64' and Path.cwd() == Path(__file__).resolve().parent, 'plataforma')
     node = Path(shutil.which('node')).resolve(strict=True)
-    with node.open('rb') as src:
-        require(hashlib.file_digest(src, 'sha256').hexdigest() == NODE, 'Node v24.22.3')
+    verify_node(node, local)
     if local:
         require(Path('/proc/1/comm').read_text().strip() == 'systemd' and
                 Path('/usr/bin/sudo').is_file() and
@@ -66,7 +76,7 @@ def raise_exit():
     raise SystemExit(143)
 
 
-def stage(root, node, build):
+def stage(root, node, build, local):
     cwd = Path.cwd()
     sources = {}
     for path in map(Path, json.loads((build/'files.json').read_text())):
@@ -99,8 +109,7 @@ def stage(root, node, build):
         dest.chmod(0o555 if name == Path('node') else 0o444)
     require(digest([name for name in sources if name.parts[0] == 'node_modules'], root) == DEPS,
             'dependencias alteradas')
-    with (root/'node').open('rb') as src:
-        require(hashlib.file_digest(src, 'sha256').hexdigest() == NODE, 'binario alterado')
+    verify_node(root/'node', local)
     for directory, _, _ in os.walk(root, topdown=False):
         Path(directory).chmod(0o555)
     fingerprint = digest(sources, root)
@@ -248,7 +257,7 @@ def run(node, tmp, env, restrict, local):
     with tempfile.TemporaryDirectory(prefix='reborn-', dir='/var/tmp' if local else '/tmp') as folder:
         root = Path(folder)/'app'
         try:
-            fingerprint = stage(root, node, build)
+            fingerprint = stage(root, node, build, local)
             if not local:
                 failures(node, root, env, restrict)
             for mode in MODES if local else MODES[:-2]:
