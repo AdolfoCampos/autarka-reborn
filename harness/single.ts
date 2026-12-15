@@ -11,10 +11,9 @@ function requireValid(ok: unknown): asserts ok {
   if (!ok) throw new Error('STOP')
 }
 
-// #20, 7742488251. Esta comparación por sí sola no concede un intento.
-export function checkApproval(id: unknown, digest: string) {
-  requireValid(id === 'd13a24d764feaab86a3a5d227db5f1a3' &&
-    digest === '453a3d614644eed04c0f74e07bf3549d43ec2211ac8f6bec441171562fec0211')
+// A2: ningún par ID/huella está activo, incluido el del primer ensayo.
+export function checkApproval(_id: unknown, _digest: string): never {
+  throw new Error('STOP')
 }
 
 export function connected(mode?: string, reference?: string): Ticket {

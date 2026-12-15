@@ -300,14 +300,20 @@ El broker usa TLS con SNI y verificación de cadena y nombre. La ruta real conse
 
 El directorio privado es ~/reborn- seguido de los ocho primeros hexadecimales del ID. Contiene fixture sin credenciales y referencia independiente. La ejecución crea el marcador exclusivo attempt y registra el resultado saneado. state/ (0700) contiene exclusivamente nim-single.sqlite (0600), comprobada por supervisor y broker. La guarda prueba denegación de lectura y escritura de esa ruta exacta y del fixture hermano de state/. El marcador se sincroniza antes de preparar el recorrido y permanece tras caída. SQLite reserva transaccionalmente antes de TLS. Un STOP previo cierra sin reserva. Una caída puede dejar el marcador sin informe final. Nunca restaurar, regenerar ni reutilizar el permiso. El informe de SQLite es una medición. Solo el resultado del supervisor tras salida del agente y limpieza acredita entrega funcional.
 
-### Activación exclusiva del permiso validado
+### Primer ensayo cerrado
 
-**Permiso consumido y cerrado. No repetir el comando de ejecución descrito abajo.** El [primer intento](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7743170632) terminó en HTTP 200 y STOP funcional. El uso y coste exactos son desconocidos. Ningún segundo ensayo está autorizado.
+**Permiso consumido y cerrado. No repetir la ejecución.** El [primer intento](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7743170632) terminó en HTTP 200 y STOP funcional. El uso y coste exactos son desconocidos.
 
 1. Mantener el [cierre documental Groq](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7732775756) condicionado a ausencia de cargos relevantes y el [preflight NVIDIA](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7732864464). Cuotas restantes y atribución desconocidas. Solo Developer gratuito, datos ficticios públicos y $0 MXN. STOP ante duda económica, de privacidad o de disponibilidad. La estimación y la semántica inclusiva de salida siguen siendo supuestos documentales.
-2. El [permiso único](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7742488251) ya fue preparado y validado en WSL. La preparación está cerrada. Supervisor y receptor cotejan ID y SHA-256 de los bytes originales de la referencia. No regenerar el estado ni adoptar otra huella.
-3. **Solo el operador local tras revisión e integración por EXECUTION**, conforme a la [autorización del fundador](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7742288755), desde harness en el checkout limpio aprobado de WSL, como usuario ordinario y con las condiciones de unidad anteriores, ejecutará una sola vez `python3 -Bu check.py --transport-real`. El marcador se crea antes de la custodia y de la red. Incluso ante STOP o caída, conservar el estado y no repetir el comando.
-4. La entrada por /dev/tty admite 16 a 256 caracteres ASCII de token, sin eco. No usar argv, entorno, archivos, chat ni captura de portapapeles. Supervisor y broker limpian buffers y cierran el canal antes de procesar mensajes. No se garantiza borrado físico de strings o copias del runtime. Revocar manualmente de inmediato en el portal NVIDIA incluso ante STOP, comprobar revocación y conciliar métricas con actividad y coste accesibles. Registrar limitaciones sin publicar secretos ni contenido. No repetir el envío. R-002 sigue pendiente.
+2. El [permiso único](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7742488251) ya fue preparado y validado en WSL. Su preparación está cerrada. No regenerar el estado ni adoptar otra huella.
+
+### A2 · Preparación exclusiva del segundo permiso
+
+[Encargo 7743853498](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7743853498). Tras revisión e integración por EXECUTION, solo el operador en WSL, como usuario ordinario desde harness en el checkout limpio del SHA aprobado, ejecutará una sola vez `python3 -Bu check.py --transport-prepare`. Sin sudo, clave ni red de producto. Se crea exclusivamente `~/reborn-113db2b5` para el ID `113db2b513e441658a562a0a698ab056`. No tocar el directorio del primer ensayo.
+
+Conservar el ID y SHA-256 impresos originalmente. Cotejar por lectura la referencia, permisos 0700/0600, fila única ready/0 con started_ms y report nulos y ausencia de attempt y result. Si falla, preservar el estado y detenerse sin regenerar. Supervisor y receptor bloquean la ejecución real hasta B2. No generar clave en A2.
+
+Para la fase posterior se conservan las condiciones de custodia. La entrada por /dev/tty admite 16 a 256 caracteres ASCII de token, sin eco. No usar argv, entorno, archivos, chat ni captura de portapapeles. Supervisor y broker limpian buffers y cierran el canal antes de procesar mensajes. No se garantiza borrado físico de strings o copias del runtime. Revocar manualmente de inmediato en el portal NVIDIA incluso ante STOP, comprobar revocación y conciliar métricas con actividad y coste accesibles. Registrar limitaciones sin publicar secretos ni contenido. No repetir el envío. R-002 sigue pendiente.
 
 ### Validación SSE single y diagnóstico offline
 
