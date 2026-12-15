@@ -1,4 +1,4 @@
-"""Ensayo único vinculado al permiso ya preparado. Issue #20, comentario 7742488251."""
+"""A2: solo preparación del segundo permiso. Issue #20, comentario 7743853498."""
 from contextlib import contextmanager
 import hashlib
 import ipaddress
@@ -23,9 +23,9 @@ from guard import require
 from single_check import issue, issue_fixture
 
 HOST = 'integrate.api.nvidia.com'
-# Referencia externa de EXECUTION, nunca derivada del estado encontrado.
-APPROVED_ID = 'd13a24d764feaab86a3a5d227db5f1a3'
-APPROVED_REFERENCE_SHA256 = '453a3d614644eed04c0f74e07bf3549d43ec2211ac8f6bec441171562fec0211'
+CLOSED_ID = 'd13a24d764feaab86a3a5d227db5f1a3'
+APPROVED_ID = '113db2b513e441658a562a0a698ab056'
+APPROVED_REFERENCE_SHA256 = None
 
 
 def private(path, directory=False):
@@ -36,10 +36,17 @@ def private(path, directory=False):
 
 
 def prepare(home, identity):
-    require(identity != APPROVED_ID, 'preparación cerrada para el ensayo aprobado')
+    require(identity != CLOSED_ID and home.name != 'reborn-'+CLOSED_ID[:8], 'ensayo cerrado')
+    if identity == APPROVED_ID:
+        require(APPROVED_REFERENCE_SHA256 is None and
+                home == Path.home().resolve()/('reborn-'+APPROVED_ID[:8]), 'preparación no autorizada')
+        home.mkdir(mode=0o700)  # Exclusivo incluso si quedó vacío tras un fallo.
+    else:
+        require(home.name != 'reborn-'+APPROVED_ID[:8], 'fixture en directorio reservado')
     private(home, True)
     require(not any(home.iterdir()), 'directorio ocupado')
-    (home/'fixture').write_bytes(secrets.token_bytes(32))
+    with (home/'fixture').open('xb') as fixture:
+        fixture.write(secrets.token_bytes(32))
     reference = issue(home/'state', identity)
     with (home/'reference').open('x') as stream:
         stream.write(reference)
@@ -229,11 +236,16 @@ def stop(*_):
 
 
 def launch(mode, restrict):
-    if mode not in ('--transport-check', '--transport-wsl', '--transport-real'):
-        raise SystemExit('STOP: preparación cerrada o modo desconocido')
+    if mode not in ('--transport-check', '--transport-wsl', '--transport-prepare', '--transport-real'):
+        raise SystemExit('STOP: modo desconocido')
+    preparing = mode == '--transport-prepare'
+    if preparing and APPROVED_REFERENCE_SHA256 is not None:
+        raise SystemExit('STOP: preparación cerrada')
     real = mode == '--transport-real'
     wsl = mode != '--transport-check'
     if real:
+        if APPROVED_REFERENCE_SHA256 is None:
+            raise SystemExit('STOP: falta referencia aprobada')
         approved()
     started = time.monotonic_ns()
     preflight(wsl)
@@ -246,11 +258,16 @@ def launch(mode, restrict):
     node = Path(shutil.which('node')).resolve()
     sha = sp.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     print('SHA', sha, 'UTC', time.strftime('%FT%TZ', time.gmtime()))
-    if real:
+    if real or preparing:
         require(re.fullmatch('[a-f0-9]{32}', APPROVED_ID) and
                 not sp.check_output(['git', 'status', '--porcelain']), 'revisión')
         home = Path.home().resolve()/('reborn-'+APPROVED_ID[:8])
         require(not home.is_relative_to(Path.cwd().parent), 'estado en repo')
+        if preparing:
+            digest = prepare(home, APPROVED_ID)
+            validate(home, APPROVED_ID, digest)
+            print('Referencia', APPROVED_ID, digest)
+            return
         result = 'STOP'
         try:
             with claim(home, APPROVED_ID, APPROVED_REFERENCE_SHA256, sha) as reference:
