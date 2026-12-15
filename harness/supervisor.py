@@ -1,4 +1,4 @@
-"""B2: activación exclusiva del segundo permiso. Issue #20, comentario 7744197105."""
+"""B3 · Activación exclusiva del tercer permiso. Issue #20, comentario 7745911151."""
 from contextlib import contextmanager
 import hashlib
 import ipaddress
@@ -25,7 +25,7 @@ from single_check import issue, issue_fixture
 HOST = 'integrate.api.nvidia.com'
 CLOSED_IDS = ('d13a24d764feaab86a3a5d227db5f1a3', '113db2b513e441658a562a0a698ab056')
 APPROVED_ID = '8e3a4c45e2574591881d7dc251aac721'
-APPROVED_REFERENCE_SHA256 = None
+APPROVED_REFERENCE_SHA256 = '1725f5f82a22ffc36916aabf8099004ba40e2f0742ab0200e4e3629a35d2d7ab'
 
 
 def private(path, directory=False):
