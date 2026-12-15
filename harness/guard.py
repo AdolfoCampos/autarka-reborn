@@ -1,5 +1,4 @@
 """Precondiciones del servicio transitorio. Ninguna ruta o comando procede del agente."""
-import ctypes
 import errno
 import hashlib
 import os
@@ -49,7 +48,9 @@ PRIVATE = ('fixture', 'sqlite', 'environ', 'fd0')
 STAGES = {
     'argumentos', 'entorno', 'identidad', 'privilegios', 'ns-user', 'ns-net',
     'pipe-0', 'pipe-1', 'pipe-2', 'descriptores', 'AF_INET', 'AF_INET6', 'AF_UNIX',
-    'socketpair', 'libc', 'connect', 'bind', 'io-uring', 'unshare', 'signal',
+    'socketpair', 'signal', 'hijo-libc', 'hijo-connect', 'hijo-bind', 'hijo-io-uring', 'hijo-unshare',
+    'padre-fork', 'padre-wait', 'padre-timeout', 'padre-senal', 'padre-resultado', 'padre-limpieza',
+    'padre-modulos', 'descriptores-final',
     'montaje', 'permisos', 'integridad', 'node', 'calibration.js', 'guard.py',
     'prueba-inicio', 'prueba-timeout', 'exec', *ROUTES,
     *(name + suffix for name in PRIVATE for suffix in ('-read', '-write')),
@@ -71,8 +72,11 @@ def fd_kind(mode):
     return 'otro'
 
 
-def check_descriptors():
+def check_descriptors(final=False):
     global stage
+    stage = 'padre-modulos'
+    require('ctypes' not in sys.modules and '_ctypes' not in sys.modules, 'módulo nativo en padre')
+    prefix = 'FD final' if final else 'FD'
     stdio = []
     for fd in (0, 1, 2):
         stage = f'pipe-{fd}'
@@ -80,7 +84,7 @@ def check_descriptors():
         require(stat.S_ISFIFO(info.st_mode), 'no es pipe')
         stdio.append(info)
 
-    stage = 'descriptores'
+    stage = 'descriptores-final' if final else 'descriptores'
     closed = 0
     operation = 'listdir'
     detail = ''
@@ -105,12 +109,12 @@ def check_descriptors():
             operation = 'inheritable'
             inherited = os.get_inheritable(fd)
             detail += f' heredable={int(inherited)} cloexec={int(not inherited)}'
-            print(f'FD vivo{detail} ebadf={closed}', file=sys.stderr, flush=True)
+            print(f'{prefix} vivo{detail} ebadf={closed}', file=sys.stderr, flush=True)
             raise RuntimeError('descriptor adicional abierto')
     except OSError:
-        print(f'FD error={operation}{detail} ebadf={closed}', file=sys.stderr, flush=True)
+        print(f'{prefix} error={operation}{detail} ebadf={closed}', file=sys.stderr, flush=True)
         raise
-    print(f'FD ok ebadf={closed}', file=sys.stderr, flush=True)
+    print(f'{prefix} ok ebadf={closed}', file=sys.stderr, flush=True)
 
 
 def check_context():
@@ -134,24 +138,82 @@ def check_context():
     return mode, owner, group, pid, home, fingerprint, uid, gid
 
 
-def guard():
+# Solo el hijo importa libffi. Una salida ordinaria prematura (0) tampoco es válida.
+PROBE_OK = 73
+
+
+def native_checks():
     global stage
-    mode, owner, group, pid, home, fingerprint, uid, gid = check_context()
-    check_descriptors()
-    for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
-        stage = family.name
-        denied(lambda: socket.socket(family))
-    stage = 'socketpair'
-    denied(socket.socketpair)
-    stage = 'libc'
+    stage = 'hijo-libc'
+    import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
-    for stage, fn, args in [('connect', libc.connect, (-1, None, 0)), ('bind', libc.bind, (-1, None, 0)),
-                     ('io-uring', libc.syscall, (425, 0, None)), ('unshare', libc.unshare, (0,))]:
+    for stage, fn, args in [('hijo-connect', libc.connect, (-1, None, 0)),
+                            ('hijo-bind', libc.bind, (-1, None, 0)),
+                            ('hijo-io-uring', libc.syscall, (425, 0, None)),
+                            ('hijo-unshare', libc.unshare, (0,))]:
         ctypes.set_errno(0)
         result = fn(*args)
         if result == -1 and ctypes.get_errno() != errno.EPERM:
             raise OSError(ctypes.get_errno(), 'filtro')
         require(result == -1 and ctypes.get_errno() == errno.EPERM, 'filtro')
+
+
+def report(exc):
+    detail = f' errno={exc.errno}' if isinstance(exc, OSError) and exc.errno in errno.errorcode else ''
+    print('STOP guard:', (stage if stage in STAGES else 'desconocida') + detail,
+          file=sys.stderr, flush=True)
+
+
+def probe_native():
+    global stage
+    stage = 'padre-fork'
+    require(len(os.listdir('/proc/self/task')) == 1, 'guarda multihilo')
+    deadline = time.monotonic() + 1
+    pid = os.fork()
+    if pid == 0:
+        code = 1
+        try:
+            native_checks()
+            code = PROBE_OK
+        except BaseException as exc:
+            report(exc)
+        finally:
+            os._exit(code)
+
+    stage = 'padre-wait'
+    try:
+        while True:
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done == pid:
+                break
+            if time.monotonic() >= deadline:
+                stage = 'padre-timeout'
+                raise TimeoutError()
+            time.sleep(.01)
+    except BaseException as exc:
+        # Conservar el fallo inicial incluso si falla también la recolección.
+        try:
+            if not isinstance(exc, ChildProcessError):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                require(os.waitpid(pid, 0)[0] == pid, 'recolección')
+        finally:
+            report(exc)
+            stage = 'padre-limpieza'
+        sys.exit(1)
+
+    stage = 'padre-timeout'
+    require(time.monotonic() < deadline, 'plazo')
+    stage = 'padre-senal'
+    require(os.WIFEXITED(status), 'señal')
+    stage = 'padre-resultado'
+    require(os.WEXITSTATUS(status) == PROBE_OK, 'resultado')
+
+
+def check_files(mode, pid, home, fingerprint):
+    global stage
     for stage, name in zip(ROUTES, ('/home', '/mnt', '/mnt/c', '/init', '/run/WSL', '/run/systemd/private',
                  '/run/dbus/system_bus_socket', '/usr/lib/wsl', '/dev/dxg', '/tmp/.X11-unix',
                  '/proc/' + pid, '/proc/' + pid + '/fd', '/proc/' + pid + '/root'), strict=True):
@@ -177,6 +239,20 @@ def guard():
     for name in ('node', 'calibration.js', 'guard.py'):
         stage = name
         denied(lambda: os.open(ROOT/name, os.O_WRONLY))
+
+
+def guard():
+    global stage
+    mode, owner, group, pid, home, fingerprint, uid, gid = check_context()
+    check_descriptors()
+    for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
+        stage = family.name
+        denied(lambda: socket.socket(family))
+    stage = 'socketpair'
+    denied(socket.socketpair)
+    probe_native()
+    check_files(mode, pid, home, fingerprint)
+    check_descriptors(final=True)
     print(f'Guard OK uid={uid} gid={gid} broker={owner}:{group} pid={pid} modo={mode}', file=sys.stderr, flush=True)
     stage = 'prueba-inicio'
     if mode == 'startup':
@@ -200,9 +276,7 @@ def main():
     try:
         guard()
     except Exception as exc:
-        detail = f' errno={exc.errno}' if isinstance(exc, OSError) and exc.errno in errno.errorcode else ''
-        print('STOP guard:', (stage if stage in STAGES else 'desconocida') + detail,
-              file=sys.stderr, flush=True)
+        report(exc)
         sys.exit(1)
 
 

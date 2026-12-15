@@ -183,27 +183,31 @@ def collect(child, peer, logs, timeout):
 FD_NUMBER = rb' fd=(?:[3-9]|[1-9][0-9]{1,9})'
 FD_OBJECT = FD_NUMBER + rb' tipo=(?:pipe|socket|archivo|directorio|dispositivo|otro) stdio=[01]{3}'
 FD_REPORT = re.compile(
-    rb'FD (?:ok|error=listdir|error=fstat' + FD_NUMBER +
+    rb'FD (?:final )?(?:ok|error=listdir|error=fstat' + FD_NUMBER +
     rb'|error=inheritable' + FD_OBJECT +
     rb'|vivo' + FD_OBJECT + rb' (?:heredable=0 cloexec=1|heredable=1 cloexec=0)) ebadf=[0-9]{1,10}')
 
 
 def evidence(log):
     # Solo líneas completas y campos cerrados. Nunca devolver el búfer original.
-    proof = cause = category = descriptors = ''
+    proof = category = ''
+    causes = []
+    descriptors = {}
     term = False
     for line in log[:LIMIT].split(b'\n')[:-1]:
-        if not descriptors and FD_REPORT.fullmatch(line):
-            descriptors = line.decode()
+        final = line.startswith(b'FD final ')
+        if final not in descriptors and FD_REPORT.fullmatch(line):
+            descriptors[final] = line.decode()
         if PROOF.fullmatch(line) and not proof:
             proof = line.decode()
         if line == b'SIGTERM recibido':
             term = True
         match = re.fullmatch(rb'STOP guard: ([a-zA-Z0-9_.-]{1,32})(?: errno=(\d{1,3}))?', line)
-        if match and not cause and match[1].decode() in STAGES:
+        if match and len(causes) < 3 and match[1].decode() in STAGES:
             cause = 'STOP guard: ' + match[1].decode()
             if match[2] and int(match[2]) in errno.errorcode:
                 cause += f' errno={int(match[2])}'
+            causes.append(cause)
         if line.startswith(b'sudo:'):
             category = 'sudo'
         elif line.startswith((b'Failed to start transient', b'Failed to create bus', b'Failed to connect to bus',
@@ -211,7 +215,7 @@ def evidence(log):
             category = 'systemd-run'
         elif line.startswith((b'node:', b'Error:')):
             category = 'node'
-    return proof, term, cause or category, descriptors
+    return proof, term, ' | '.join(causes) or category, ' | '.join(descriptors.values())
 
 
 def broker_summary(log):
