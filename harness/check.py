@@ -49,8 +49,9 @@ if transport:
     from supervisor import launch
     launch(sys.argv[1], restrict)
     sys.exit(0)
-wsl_fixture = sys.argv[1:] == ['--single-wsl-check']
-single = wsl_fixture or sys.argv[1:] == ['--single-check']
+sse = sys.argv[1:] in (['--single-sse'], ['--single-sse-wsl'])
+wsl_fixture = sys.argv[1:] in (['--single-wsl-check'], ['--single-sse-wsl'])
+single = sse or wsl_fixture or sys.argv[1:] == ['--single-check']
 if any(arg.startswith('--single') for arg in sys.argv[1:]) and not single:
     raise SystemExit('STOP: modo no autorizado')
 dynamic = single or diagnostics or sys.argv[1:] in (['--dynamic-check'], ['--dynamic-local'])
@@ -77,6 +78,16 @@ with tempfile.TemporaryDirectory(dir='.') as tmp, (nullcontext() if dynamic or n
                     '--outDir', tmp, *sources], env=env, preexec_fn=restrict,
                    check=True, timeout=60, stdin=subprocess.DEVNULL)
     print('Tipos y compilación OK. Seccomp deniega sockets IPv4, IPv6 y Unix.')
+    if sse:
+        from pathlib import Path
+        from supervisor import staged
+        build = Path(tmp).resolve()
+        subprocess.run([node, build/'test_single.js', 'sse'], env=env, preexec_fn=restrict,
+                       check=True, timeout=15, stdin=subprocess.DEVNULL)
+        # admission.js forma parte del agente. Cotejar solo su inventario y staging.
+        with staged(Path(node).resolve(), build, env, restrict, wsl_fixture):
+            pass
+        sys.exit(0)
     if single:
         from single_check import run
         run(node, tmp, env, restrict, wsl_fixture)
