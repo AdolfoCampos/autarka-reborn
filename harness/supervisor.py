@@ -24,7 +24,7 @@ from single_check import issue, issue_fixture
 
 HOST = 'integrate.api.nvidia.com'
 # Solo se pueden fijar en revisiones posteriores de EXECUTION.
-APPROVED_ID = None
+APPROVED_ID = 'd13a24d764feaab86a3a5d227db5f1a3'
 APPROVED_REFERENCE_SHA256 = None
 
 
