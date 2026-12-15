@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 
 export const profile = Object.freeze({ gap: 65000, call: 30000, global: 180000 })
 type Options = {
-  single?: { started: bigint, verify: () => void }
+  single?: { started: bigint, verify: () => void, fixtureSse?: boolean }
   nim?: boolean
   calibration?: boolean
   native?: { gap: number, call: number, global: number }
@@ -72,8 +72,10 @@ function checkNimKeys(json: string) {
   }
 }
 
-// Subconjunto SSE deliberadamente estricto. Validar antes de entregar al SDK.
-async function readStream(response: Response, signal: AbortSignal, metric: Metric, nim = false, single = false) {
+// Formato fijo antes de leer la respuesta. Sin negociación ni fallback.
+async function readStream(response: Response, signal: AbortSignal, metric: Metric, nim = false, attempt?: Options['single']) {
+  const single = !!attempt
+  const jsonOnly = single && !attempt.fixtureSse
   function reject(code: Rejection): never {
     if (single) metric.rejection ??= code
     throw new Error('STOP')
@@ -86,7 +88,7 @@ async function readStream(response: Response, signal: AbortSignal, metric: Metri
   }
 
   expect(!response.redirected && response.status === 200 && response.body &&
-    response.headers.get('content-type') === 'text/event-stream', 'RESPONSE')
+    response.headers.get('content-type') === (jsonOnly ? 'application/json' : 'text/event-stream'), 'RESPONSE')
   const reader = response.body.getReader()
   const cancel = () => { void reader.cancel().catch(() => {}) }
   signal.addEventListener('abort', cancel)
@@ -106,6 +108,57 @@ async function readStream(response: Response, signal: AbortSignal, metric: Metri
   } finally {
     signal.removeEventListener('abort', cancel)
     cancel()
+  }
+
+  function validateUsage(usage: any, finish: unknown) {
+    expect(usage != null, 'USAGE_MISSING')
+    if (single) {
+      expect(exactKeys(usage, ['prompt_tokens', 'completion_tokens', 'total_tokens', 'completion_tokens_details']) &&
+        usage.completion_tokens_details && exactKeys(usage.completion_tokens_details, ['reasoning_tokens']) &&
+        usage.completion_tokens_details.reasoning_tokens !== null, 'USAGE_SCHEMA')
+    }
+    const { prompt_tokens: input, completion_tokens: output, total_tokens: total } = usage
+    const reasoning = usage.completion_tokens_details?.reasoning_tokens ?? null
+    expect([input, output, total].every(Number.isSafeInteger) &&
+      input > 0 && output > 0 && total === input + output &&
+      (reasoning === null || (Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= output)), 'USAGE_INVALID')
+    // Una medición coherente sigue siendo evidencia aunque exceda el presupuesto.
+    Object.assign(metric, { input, output, total, reasoning, difference: input - metric.estimate })
+    expect(finish === 'stop', 'FINISH')
+    if (nim) expect(reasoning !== null && reasoning <= reasoningBudget, 'LIMIT')
+    expect(input <= 1024 && output <= 512, 'LIMIT')
+  }
+
+  function localEvents(text: string, finish: string) {
+    expect(text.trim() && !/<\/?think(?:ing)?\b/i.test(text), 'TEXT')
+    // No reenviar metadatos, identificadores ni eventos originales del proveedor.
+    const delta = { role: 'assistant', content: text }
+    const raw = 'data: ' + JSON.stringify({ model: nimModel, choices: [{ index: 0, delta, finish_reason: finish }] }) +
+      '\n\ndata: [DONE]\n\n'
+    return { raw, text }
+  }
+
+  if (jsonOnly) {
+    const data = parse('JSON', () => JSON.parse(raw))
+    parse('DUPLICATE_KEY', () => checkNimKeys(raw))
+    expect(data && typeof data === 'object' && !Array.isArray(data), 'SCHEMA')
+    expect(data.model === nimModel, 'MODEL')
+    expect(Object.keys(data).every(k => ['model', 'choices', 'usage'].includes(k) ||
+      (k === 'id' && typeof data.id === 'string' && data.id.trim() && data.id.isWellFormed()) ||
+      (k === 'object' && data.object === 'chat.completion') ||
+      (k === 'created' && Number.isSafeInteger(data.created) && data.created >= 0) ||
+      (k === 'prompt_token_ids' && data[k] === null)), 'SCHEMA')
+    expect(Array.isArray(data.choices) && data.choices.length === 1, 'SCHEMA')
+    const choice = data.choices[0]
+    expect(choice && choice.index === 0 && Object.keys(choice).every(k =>
+      ['index', 'message', 'finish_reason'].includes(k) ||
+      ((k === 'logprobs' || k === 'token_ids') && choice[k] === null)), 'SCHEMA')
+    const message = choice.message
+    expect(message && exactKeys(message, ['role', 'content']) && message.role === 'assistant', 'SCHEMA')
+    validateUsage(data.usage, choice.finish_reason)
+    expect(typeof message.content === 'string' && message.content.isWellFormed() &&
+      !/<\/?reasoning\b/i.test(message.content), 'TEXT')
+    return localEvents(message.content, choice.finish_reason)
   }
 
   const frames = raw.trim().split(/\r?\n\r?\n/)
@@ -160,35 +213,14 @@ async function readStream(response: Response, signal: AbortSignal, metric: Metri
       if (nim && data.usage == null) continue
     }
     usage = nim ? data.usage : data.x_groq?.usage
-    expect(usage != null, 'USAGE_MISSING')
-    if (single) {
-      expect(index === frames.length - 1, 'USAGE_AMBIGUOUS')
-      expect(exactKeys(usage, ['prompt_tokens', 'completion_tokens', 'total_tokens', 'completion_tokens_details']) &&
-        usage.completion_tokens_details && exactKeys(usage.completion_tokens_details, ['reasoning_tokens']) &&
-        usage.completion_tokens_details.reasoning_tokens !== null, 'USAGE_SCHEMA')
-    }
-    const { prompt_tokens: input, completion_tokens: output, total_tokens: total } = usage
-    const reasoning = usage.completion_tokens_details?.reasoning_tokens ?? null
-    expect([input, output, total].every(Number.isSafeInteger) &&
-      input > 0 && output > 0 && total === input + output &&
-      (reasoning === null || (Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= output)), 'USAGE_INVALID')
-    // Una medición coherente sigue siendo evidencia aunque exceda el presupuesto.
-    Object.assign(metric, { input, output, total, reasoning, difference: input - metric.estimate })
-    expect(finish === 'stop', 'FINISH')
-    if (nim) expect(reasoning !== null && reasoning <= reasoningBudget, 'LIMIT')
-    expect(input <= 1024 && output <= 512, 'LIMIT')
+    if (single && usage != null) expect(index === frames.length - 1, 'USAGE_AMBIGUOUS')
+    validateUsage(usage, finish)
   }
   if (single) expect(finish === 'stop', 'FINISH')
   expect(usage, 'USAGE_MISSING')
   expect(complete, 'DONE')
   expect(text, 'TEXT')
-  if (single) {
-    expect(text.trim() && !/<\/?think(?:ing)?\b/i.test(text), 'TEXT')
-    // No reenviar metadatos, identificadores ni eventos originales del proveedor.
-    const delta = { role: 'assistant', content: text }
-    raw = 'data: ' + JSON.stringify({ model: nimModel, choices: [{ index: 0, delta, finish_reason: 'stop' }] }) +
-      '\n\ndata: [DONE]\n\n'
-  }
+  if (single) return localEvents(text, finish!)
   return { raw, text }
 }
 
@@ -321,7 +353,7 @@ export class OfflineTrial {
         const response = await send(this.transport, signal)
         signal.throwIfAborted()
         metric.http = response.status
-        const { raw, text } = await readStream(response, signal, metric, this.options.nim, !!this.options.single)
+        const { raw, text } = await readStream(response, signal, metric, this.options.nim, this.options.single)
         this.#arm()
         signal.throwIfAborted()
         if (this.options.calibration || this.options.nim) {

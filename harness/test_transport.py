@@ -22,7 +22,7 @@ from supervisor import HOST, claim, connect_once, prepare, read_tty, turn
 
 MODEL = 'nvidia/nemotron-3.5-lightning-30b-a3b'
 BODY = dict(model=MODEL, messages=[dict(role='system', content='Ensayo local'), dict(role='user', content='uno')],
-            stream=True, max_tokens=512, reasoning_budget=128, chat_template_kwargs=dict(enable_thinking=False))
+            stream=False, max_tokens=512, reasoning_budget=128, chat_template_kwargs=dict(enable_thinking=False))
 
 
 def compact(data):
@@ -30,17 +30,27 @@ def compact(data):
 
 
 def response(case):
-    data = dict(model=MODEL, choices=[dict(index=0, delta=dict(content='texto local'), finish_reason='stop')],
+    data = dict(model=MODEL, choices=[dict(index=0, message=dict(role='assistant', content='texto local 🧪'), finish_reason='stop')],
                 usage=dict(prompt_tokens=43, completion_tokens=8, total_tokens=51,
                            completion_tokens_details=dict(reasoning_tokens=2)))
-    body = b'data: '+compact(data)+b'\n\ndata: [DONE]\n\n'
-    header = b'HTTP/1.1 '+(case.encode() if case.isdigit() else b'200')+b' Test\r\nContent-Type: text/event-stream\r\n'
+    if case == 'missing':
+        del data['usage']
+    body = compact(data)
+    header = b'HTTP/1.1 '+(case.encode() if case.isdigit() else b'200')+b' Test\r\nContent-Type: application/json\r\n'
+    if case == 'sse':
+        header = header.replace(b'application/json', b'text/event-stream')
+    if case == 'charset':
+        header = header.replace(b'application/json', b'application/json; charset=utf-8')
+    if case == 'compressed':
+        header += b'Content-Encoding: gzip\r\n'
     if case == 'duplicate':
-        header += b'Content-Type: text/event-stream\r\n'
+        header += b'Content-Type: application/json\r\n'
     if case == 'framing':
         header += b'Content-Length: 7\r\n'
     if case == 'large':
         body = b'x'*32769
+    if case == 'success':
+        return header+b'Content-Length: %d\r\n\r\n'%len(body)+body
     if case == 'double':
         return header+b'Content-Length: %d\r\n\r\n'%len(body)+body+b'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'
     if case == 'short':
@@ -66,7 +76,7 @@ def serve(listener, ctx, case, token, reference):
             require(names == [HOST] and case not in ('chain', 'hostname'), 'SNI')
             body = compact(BODY)
             expected = (b'POST /v1/chat/completions HTTP/1.1\r\nHost: '+HOST.encode()+
-                        b'\r\nAuthorization: Bearer '+token+b'\r\nConnection: close\r\nAccept: text/event-stream'
+                        b'\r\nAuthorization: Bearer '+token+b'\r\nConnection: close\r\nAccept: application/json'
                         b'\r\nContent-Type: application/json\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body)
             request = b''
             while len(request) < len(expected):
@@ -163,6 +173,20 @@ def checks(args, wsl, started, sha):
     ctx, cert = certificate(build, env, restrict, HOST)
     wrong, other = certificate(build, env, restrict, 'localhost')
     cases = ['success', 'chain', 'hostname', '202', '302', '429', 'duplicate', 'framing', 'large', 'short', 'double', 'cancel']
+    scenarios(args, wsl, started, sha, cases, ctx, cert, wrong, other)
+
+
+def json_checks(args):
+    _, build, env, restrict, _, _ = args
+    ctx, cert = certificate(build, env, restrict, HOST)
+    sha = sp.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+    cases = ['success', 'missing', 'sse', 'charset', 'compressed', '429', 'duplicate', 'framing', 'large', 'short', 'double', 'cancel']
+    # Solo loopback y agente staged ordinario, incluso bajo el pin WSL.
+    scenarios(args, False, time.monotonic_ns(), sha, cases, ctx, cert)
+
+
+def scenarios(args, wsl, started, sha, cases, ctx, cert, wrong=None, other=None):
+    node, build, env, restrict, _, _ = args
     for case in cases:
         # La guarda recibe la ruta real bajo /home/usuario. Retirar solo tras el reinicio.
         with tempfile.TemporaryDirectory(prefix='reborn-', dir=Path.home() if wsl else build) as folder:
@@ -183,7 +207,7 @@ def checks(args, wsl, started, sha):
                         # Negativos solo del transporte. Sin repetir Mastra o crear más unidades.
                         origin = time.monotonic_ns() - (178_000_000_000 if case == 'cancel' else 0)
                         command = [node, build/'calibration.js', 'transport', 'loop', 'nim', reference, str(origin)]
-                        line = compact({k: BODY[k] for k in ('model', 'messages', 'stream', 'max_tokens')})
+                        line = compact(dict(model=MODEL, messages=BODY['messages'], stream=True, max_tokens=512))
                         stub = [sys.executable, '-I', '-S', '-c',
                                 'import sys; print(sys.argv[1],flush=True); sys.exit(bool(sys.stdin.read()))', line]
                         try:
@@ -196,10 +220,17 @@ def checks(args, wsl, started, sha):
                     require(not any(token), 'buffer custodia')
             report = inspect(reference, 'closed')
             require(report['result'] == ('OK' if case == 'success' else 'STOP'), 'medición')
+            if case not in ('success', 'chain', 'hostname'):
+                expected = 'RESPONSE' if case.isdigit() else 'UNCLASSIFIED'
+                if case == 'missing':
+                    expected = 'USAGE_MISSING'
+                require(report['metric']['rejection'] == expected, 'diagnóstico')
             if case.isdigit():
                 require(report['metric']['http'] == int(case), 'estado HTTP')
             if case == 'success':
-                require(report['metric']['difference'] == -545, 'diferencia')
+                m = report['metric']
+                require([m[k] for k in ('http', 'input', 'output', 'total', 'reasoning', 'difference')] ==
+                        [200, 43, 8, 51, 2, -545] and 'rejection' not in m, 'medición JSON')
                 audit = json.loads((home/'result').read_text())
                 require(audit['sha'] == sha and audit['functional'] == 'OK' and audit['measurement'] == report,
                         'registro funcional')

@@ -61,7 +61,7 @@ function post(socket: TLSSocket, token: string, signal: AbortSignal): Promise<Re
       createConnection: () => socket, host: request.hostname, port: 443, path: request.path,
       method: 'POST', signal, maxHeaderSize: 8192, insecureHTTPParser: false,
       headers: { Host: request.hostname, Authorization: 'Bearer ' + token, Connection: 'close',
-        Accept: 'text/event-stream', 'Content-Type': 'application/json',
+        Accept: 'application/json', 'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(request.body) },
     })
     req.maxHeadersCount = 0 // sin truncamiento silencioso dentro del límite de bytes
@@ -88,7 +88,8 @@ function post(socket: TLSSocket, token: string, signal: AbortSignal): Promise<Re
         const h = res.headersDistinct
         const length = h['content-length']
         const chunked = h['transfer-encoding']
-        valid(h['content-type']?.length === 1 && h['content-type'][0] === 'text/event-stream' &&
+        valid(Object.values(h).every(values => values?.length === 1) &&
+          h['content-type']?.[0] === 'application/json' &&
           !h['content-encoding'] && !h.trailer && !h.upgrade &&
           (length ? !chunked && length.length === 1 && /^[1-9]\d*$/.test(length[0]) && +length[0] <= 32768
             : chunked?.length === 1 && chunked[0] === 'chunked'))
@@ -101,7 +102,7 @@ function post(socket: TLSSocket, token: string, signal: AbortSignal): Promise<Re
         }
         valid(res.complete && !res.rawTrailers.length && (!length || size === +length[0]))
         signal.throwIfAborted()
-        resolve(new Response(Buffer.concat(chunks), { headers: { 'content-type': 'text/event-stream' } }))
+        resolve(new Response(Buffer.concat(chunks), { headers: { 'content-type': 'application/json' } }))
       } catch { stop() }
     })
     req.end(request.body)
