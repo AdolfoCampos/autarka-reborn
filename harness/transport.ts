@@ -1,7 +1,7 @@
 // Solo broker. El supervisor entrega el TCP conectado y un pipe independiente de un uso.
 import { closeSync, fstatSync, readFileSync, readdirSync, readlinkSync, readSync } from 'node:fs'
 import { request as http } from 'node:http'
-import { Socket } from 'node:net'
+import { isIPv4, Socket } from 'node:net'
 import { connect, type TLSSocket } from 'node:tls'
 import { once } from 'node:events'
 import { checkPeer, connected, request, runSingle, type Ticket } from './single.js'
@@ -110,10 +110,11 @@ function post(socket: TLSSocket, token: string, signal: AbortSignal): Promise<Re
 
 export async function run(receive: (signal: AbortSignal) => Promise<string>, deliver: (line: string) => void) {
   const [, , , mode, , reference, origin, fd, pipe, address, port, cert] = process.argv
-  if (mode !== 'loop') connected() // barrera de código incluso invocando Node directamente
   const local = mode === 'loop'
-  valid(local ? address === '127.0.0.1' && cert : port === '443' && !cert)
-  const ticket: Ticket = JSON.parse(reference)
+  // Solo el supervisor resuelve y valida la IPv4 pública. Sin CA ni argumentos extra en real.
+  valid(local ? address === '127.0.0.1' && cert :
+    mode === 'real' && process.argv.length === 11 && port === '443' && isIPv4(address) && !address.startsWith('127.'))
+  const ticket: Ticket = local ? JSON.parse(reference) : connected(mode, reference)
   inventory(+fd, +pipe)
   let token = secret(+pipe) // EOF confirma que el supervisor ya cerró su copia TCP
   const raw = new Socket({ fd: +fd, readable: true, writable: true })

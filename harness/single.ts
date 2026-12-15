@@ -11,8 +11,19 @@ function requireValid(ok: unknown): asserts ok {
   if (!ok) throw new Error('STOP')
 }
 
-export function connected(): never {
-  throw new Error('STOP: conexión real no autorizada')
+// #20, 7742488251. Esta comparación por sí sola no concede un intento.
+export function checkApproval(id: unknown, digest: string) {
+  requireValid(id === 'd13a24d764feaab86a3a5d227db5f1a3' &&
+    digest === '453a3d614644eed04c0f74e07bf3549d43ec2211ac8f6bec441171562fec0211')
+}
+
+export function connected(mode?: string, reference?: string): Ticket {
+  requireValid(mode === 'real' && typeof reference === 'string')
+  const digest = createHash('sha256').update(reference, 'utf8').digest('hex')
+  let ticket: Ticket
+  try { ticket = JSON.parse(reference) } catch { throw new Error('STOP') }
+  checkApproval(ticket?.id, digest)
+  return ticket
 }
 
 // Referencia externa. Nunca adoptar la identidad de la BD encontrada al iniciar.
