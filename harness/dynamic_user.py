@@ -1,19 +1,22 @@
 """Prueba NIM aislada. Solo --dynamic-local usa systemd del sistema."""
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import selectors
 import shutil
 import signal
 import sqlite3
 import stat
+import sys
 import subprocess as sp
 import tempfile
 import time
 
-from guard import ENV, MODES, ROOT, digest, require
+from guard import ENV, MODES, ROOT, STAGES, digest, require
 
 NODE_CLOUD = 'acbe4b8d9153b841ed0697cbfc4f93e767386620edb745ab9358306c0a6f31aa'
 NODE_WSL = 'a7ec1b37e6ff9d187e4198c5b6df9a4eb1c74dd31804fb3bac55cc4ceca1ac01'
@@ -136,7 +139,7 @@ def service(unit, root, fingerprint, pid, home, mode):
 def absent(unit):
     for _ in range(30):
         listing = sp.check_output(['/usr/bin/systemctl', '--system', 'list-units', '--all',
-                                   '--no-legend', '--no-pager', '--plain', unit], env=HOST, timeout=5)
+                                   '--no-legend', '--no-pager', '--plain', unit], env=HOST, timeout=5, stderr=sp.DEVNULL)
         if not listing.strip() and not (Path('/run/systemd/transient')/unit).exists():
             return True
         time.sleep(.1)
@@ -149,27 +152,145 @@ def stop_process(child):
     child.wait(timeout=5)
 
 
-def pair(broker, agent, env, restrict, unit=None, timeout=35):
-    with sp.Popen(broker, env=env, preexec_fn=restrict, stdin=sp.PIPE, stdout=sp.PIPE) as peer:
-        try:
-            cmd = agent(peer.pid)
-            with sp.Popen(cmd, stdin=peer.stdout, stdout=peer.stdin, stderr=sp.PIPE, cwd='/' if unit else None,
-                          env=HOST if unit else env, preexec_fn=None if unit else restrict) as child:
-                peer.stdout.close()
-                peer.stdin.close()
+LIMIT = 8192
+PROOF = re.compile(rb'Guard OK uid=\d{1,5} gid=\d{1,5} broker=\d{1,10}:\d{1,10} pid=\d{1,10} modo=(' +
+                   b'|'.join(m.encode() for m in MODES) + rb')')
+
+
+def collect(child, peer, logs, timeout):
+    # Drenar ambos stderr sin bloquear el protocolo ni acumular todo el flujo.
+    deadline = time.monotonic() + timeout
+    waiting_peer = False
+    with selectors.DefaultSelector() as streams:
+        for proc, log in zip((child, peer), logs):
+            streams.register(proc.stderr, selectors.EVENT_READ, log)
+        while streams.get_map() or child.poll() is None or peer.poll() is None:
+            if not waiting_peer and child.poll() is not None:
+                waiting_peer = True
+                deadline = time.monotonic() + 5
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('broker' if waiting_peer else 'agente')
+            for key, _ in streams.select(min(.05, remaining)):
+                data = os.read(key.fd, 4096)
+                if not data:
+                    streams.unregister(key.fileobj)
+                else:
+                    key.data.extend(data[:LIMIT + 1 - len(key.data)])
+
+
+def evidence(log):
+    # Solo líneas completas y campos cerrados. Nunca devolver el búfer original.
+    proof = cause = category = ''
+    term = False
+    for line in log[:LIMIT].split(b'\n')[:-1]:
+        if PROOF.fullmatch(line) and not proof:
+            proof = line.decode()
+        if line == b'SIGTERM recibido':
+            term = True
+        match = re.fullmatch(rb'STOP guard: ([a-zA-Z0-9_.-]{1,32})(?: errno=(\d{1,3}))?', line)
+        if match and not cause and match[1].decode() in STAGES:
+            cause = 'STOP guard: ' + match[1].decode()
+            if match[2] and int(match[2]) in errno.errorcode:
+                cause += f' errno={int(match[2])}'
+        if line.startswith(b'sudo:'):
+            category = 'sudo'
+        elif line.startswith((b'Failed to start transient', b'Failed to create bus', b'Failed to connect to bus',
+                              b'Failed to set unit properties', b'Unknown assignment')):
+            category = 'systemd-run'
+        elif line.startswith((b'node:', b'Error:')):
+            category = 'node'
+    return proof, term, cause or category
+
+
+def broker_summary(log):
+    # El diagnóstico del broker es contexto, no una atribución de la causa.
+    for line in log[:LIMIT].split(b'\n')[:-1]:
+        if line.startswith('Calibración sintética '.encode()):
+            match = re.fullmatch(rb'\{"stopped":(true|false),"reserved":(0|1536|3072),"attempts":\[(.*)\]\}',
+                                 line.split(b' ', 2)[-1])
+            if match:
+                return f'stopped={match[1].decode()} reserva={match[2].decode()}' + (
+                    ' intentos=0' if not match[3] else '')
+    return ''
+
+
+def problem(exc):
+    if isinstance(exc, TimeoutError) and exc.args in (('agente',), ('broker',)):
+        return 'timeout-' + exc.args[0]
+    if isinstance(exc, sp.TimeoutExpired):
+        return 'timeout'
+    if isinstance(exc, OSError) and exc.errno in errno.errorcode:
+        return f'errno={exc.errno}'
+    return 'fallo'
+
+
+def retire(unit):
+    if not absent(unit):
+        sp.run(['/usr/bin/sudo', '-n', '/usr/bin/systemctl', '--system', 'stop', unit],
+               env=HOST, check=True, timeout=8, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        require(absent(unit), 'unidad pendiente')
+
+
+def pair(broker, agent, env, restrict, unit=None, timeout=35, mode=None):
+    child = peer = None
+    logs = (bytearray(), bytearray())
+    cleanup = []
+    failure = ''
+    phase = 'inicio-broker'
+    try:
+        peer = sp.Popen(broker, env=env, preexec_fn=restrict, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE)
+        phase = 'inicio-agente'
+        cmd = agent(peer.pid)
+        child = sp.Popen(cmd, stdin=peer.stdout, stdout=peer.stdin, stderr=sp.PIPE, cwd='/' if unit else None,
+                         env=HOST if unit else env, preexec_fn=None if unit else restrict)
+        peer.stdout.close()
+        peer.stdin.close()
+        phase = 'espera'
+        collect(child, peer, logs, timeout)
+    except Exception as exc:
+        failure = phase + ' ' + problem(exc)
+    finally:
+        for name, proc in (('agente', child), ('broker', peer)):
+            if proc is not None:
                 try:
-                    _, log = child.communicate(timeout=timeout)
-                    code = peer.wait(timeout=5)
-                    require(code == 0, 'falló intermediario')
-                    return child.returncode, log
-                finally:
-                    stop_process(child)
-        finally:
-            stop_process(peer)
-            if unit and not absent(unit):
-                sp.run(['/usr/bin/sudo', '-n', '/usr/bin/systemctl', '--system', 'stop', unit],
-                       env=HOST, check=True, timeout=8)
-                require(absent(unit), 'unidad pendiente')
+                    stop_process(proc)
+                except Exception as exc:
+                    cleanup.append(name + ' ' + problem(exc))
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream:
+                        try:
+                            stream.close()
+                        except OSError as exc:
+                            cleanup.append(name + ' pipe ' + problem(exc))
+        if unit:
+            try:
+                retire(unit)
+            except Exception as exc:
+                cleanup.append('unidad ' + problem(exc))
+
+    proof, term, cause = evidence(logs[0])
+    summary = broker_summary(logs[1])
+    truncated = any(len(log) > LIMIT for log in logs)
+    for log in logs:
+        log.clear()
+    rc = child.returncode if child else 'NA'
+    code = peer.returncode if peer else 'NA'
+    expected = rc == (127 if mode == 'startup' else 0)
+    if mode == 'timeout':
+        expected = term and rc != 0
+    if failure or cleanup or code != 0 or not expected or (unit and not proof) or cause.startswith('STOP guard'):
+        details = [cause or ('tras guarda' if proof else 'sin diagnóstico permitido'), proof,
+                   'SIGTERM recibido' if term else '', failure,
+                   f'agente={rc} broker={code}', summary]
+        if truncated:
+            details.append('captura truncada')
+        if cleanup:
+            details.append('limpieza=' + ','.join(cleanup))
+        raise RuntimeError(' | '.join(part for part in details if part))
+    if summary:
+        print('Broker', summary, file=sys.stderr)
+    return proof, term
 
 
 def scenario(node, build, root, fingerprint, home, mode, restrict, local):
@@ -181,7 +302,11 @@ def scenario(node, build, root, fingerprint, home, mode, restrict, local):
     db = home/('nim-' + phase + '.sqlite')
     require(stat.S_IMODE(home.stat().st_mode) == 0o700, 'directorio broker')
     if local:
-        require(absent(unit), 'unidad existente')
+        try:
+            available = absent(unit)
+        except Exception as exc:
+            raise RuntimeError('consulta de unidad ' + problem(exc)) from None
+        require(available, 'unidad existente')
         print('Unidad transitoria', unit, mode)
 
     def command(pid):
@@ -202,18 +327,13 @@ def scenario(node, build, root, fingerprint, home, mode, restrict, local):
         return [root/'node', root/'calibration.js', 'agent', mode, 'nim']
 
     start = time.monotonic()
-    rc, log = pair([node, build/'calibration.js', phase, '-', 'nim'], command, env, restrict,
-                   unit if local else None)
+    proof, term = pair([node, build/'calibration.js', phase, '-', 'nim'], command, env, restrict,
+                       unit if local else None, mode=mode)
     if local:
-        proof = re.search(rb'^Guard OK uid=\d+ gid=\d+ broker=\d+:\d+ pid=\d+ modo=[a-z0-9]+$', log, re.M)
-        if not proof:
-            cause = re.search(rb'^STOP guard: ([^\r\n]{1,100})$', log, re.M)
-            raise RuntimeError(cause[0].decode() if cause else 'sin evidencia de aislamiento, revisar sudo y unidad')
-        print(proof[0].decode(), 'unidad retirada')
+        require(proof.endswith('modo=' + mode), 'modo de guarda')
+        print(proof, 'unidad retirada', file=sys.stderr)
     if mode == 'timeout':
-        require(rc != 0 and b'SIGTERM recibido' in log and time.monotonic() - start >= 3, 'timeout')
-    else:
-        require(rc == (127 if mode == 'startup' else 0), 'salida del agente')
+        require(term and time.monotonic() - start >= 3, 'timeout')
     with sqlite3.connect(db.as_uri() + '?mode=ro', uri=True) as conn:
         result = conn.execute('SELECT state,reserved FROM trials').fetchall()
     conn.close()
@@ -225,10 +345,11 @@ def scenario(node, build, root, fingerprint, home, mode, restrict, local):
 def failures(node, root, env, restrict):
     # Inyectar fallos en el supervisor sin arrancar systemd ni usar sudo.
     wait = [node, '-e', 'setTimeout(() => {}, 10000)']
-    for command, error in (([root/'missing-node'], FileNotFoundError), (wait, sp.TimeoutExpired)):
+    for command, error in (([root/'missing-node'], 'inicio-agente errno=2'), (wait, 'timeout-agente')):
         try:
             pair(wait, lambda _: command, env, restrict, timeout=.2)
-        except error:
+        except RuntimeError as exc:
+            require(error in str(exc), 'categoría incorrecta')
             try:
                 os.waitpid(-1, os.WNOHANG)
             except ChildProcessError:
@@ -251,9 +372,8 @@ def run(node, tmp, env, restrict, local):
     trace = build/'trace.mjs'
     trace.write_text(TRACE)
     js = build/'calibration.js'
-    rc, _ = pair([node, js, 'success', '-', 'nim'],
-                 lambda _: [node, '--import', trace, js, 'agent', 'success', 'nim'], env, restrict)
-    require(rc == 0, 'inventario')
+    pair([node, js, 'success', '-', 'nim'],
+         lambda _: [node, '--import', trace, js, 'agent', 'success', 'nim'], env, restrict)
     with tempfile.TemporaryDirectory(prefix='reborn-', dir='/var/tmp' if local else '/tmp') as folder:
         root = Path(folder)/'app'
         try:

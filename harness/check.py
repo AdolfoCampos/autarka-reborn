@@ -36,7 +36,8 @@ def restrict():
             continue
         raise RuntimeError('Red disponible')
 
-dynamic = sys.argv[1:] in (['--dynamic-check'], ['--dynamic-local'])
+diagnostics = sys.argv[1:] == ['--diagnostics']
+dynamic = diagnostics or sys.argv[1:] in (['--dynamic-check'], ['--dynamic-local'])
 if dynamic:
     import dynamic_user
     dynamic_user.preflight(sys.argv[1] == '--dynamic-local')
@@ -58,6 +59,10 @@ with tempfile.TemporaryDirectory(dir='.') as tmp, (nullcontext() if dynamic or n
                     '--outDir', tmp, *sources], env=env, preexec_fn=restrict,
                    check=True, timeout=60, stdin=subprocess.DEVNULL)
     print('Tipos y compilación OK. Seccomp deniega sockets IPv4, IPv6 y Unix.')
+    if diagnostics:
+        from test_diagnostics import run
+        run(node, tmp, env, restrict)
+        sys.exit(0)
     if dynamic:
         dynamic_user.run(node, tmp, env, restrict, sys.argv[1] == '--dynamic-local')
         sys.exit(0)
