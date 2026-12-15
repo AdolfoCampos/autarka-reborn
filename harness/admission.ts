@@ -45,7 +45,12 @@ async function send(transport: Transport, signal: AbortSignal) {
 }
 
 // Solo cifras y estados locales. Nunca copiar aquí objetos del proveedor.
+type Rejection = 'RESPONSE' | 'FRAMING' | 'SIZE' | 'UTF8' | 'JSON' | 'DUPLICATE_KEY'
+  | 'SCHEMA' | 'MODEL' | 'DELTA' | 'FINISH' | 'TEXT' | 'DONE'
+  | 'USAGE_MISSING' | 'USAGE_AMBIGUOUS' | 'USAGE_INVALID' | 'USAGE_SCHEMA' | 'LIMIT' | 'UNCLASSIFIED'
+
 type Metric = {
+  rejection?: Rejection,
   bytes: number, estimate: number, reserved: number, http: number | null,
   status: 'STOP' | 'OK', input: number | null, output: number | null,
   total: number | null, reasoning: number | null, difference: number | null,
@@ -69,8 +74,19 @@ function checkNimKeys(json: string) {
 
 // Subconjunto SSE deliberadamente estricto. Validar antes de entregar al SDK.
 async function readStream(response: Response, signal: AbortSignal, metric: Metric, nim = false, single = false) {
-  check(!response.redirected && response.status === 200 && response.body &&
-    response.headers.get('content-type') === 'text/event-stream', 'respuesta')
+  function reject(code: Rejection): never {
+    if (single) metric.rejection ??= code
+    throw new Error('STOP')
+  }
+  function expect(ok: unknown, code: Rejection): asserts ok {
+    if (!ok) reject(code)
+  }
+  function parse<T>(code: Rejection, operation: () => T): T {
+    try { return operation() } catch { return reject(code) }
+  }
+
+  expect(!response.redirected && response.status === 200 && response.body &&
+    response.headers.get('content-type') === 'text/event-stream', 'RESPONSE')
   const reader = response.body.getReader()
   const cancel = () => { void reader.cancel().catch(() => {}) }
   signal.addEventListener('abort', cancel)
@@ -83,10 +99,10 @@ async function readStream(response: Response, signal: AbortSignal, metric: Metri
       signal.throwIfAborted()
       if (done) break
       size += value.byteLength
-      check(size <= 32768, 'tamaño')
-      raw += decoder.decode(value, { stream: true })
+      expect(size <= 32768, 'SIZE')
+      raw += parse('UTF8', () => decoder.decode(value, { stream: true }))
     }
-    raw += decoder.decode()
+    raw += parse('UTF8', () => decoder.decode())
   } finally {
     signal.removeEventListener('abort', cancel)
     cancel()
@@ -99,66 +115,75 @@ async function readStream(response: Response, signal: AbortSignal, metric: Metri
   let usage
   let finish: string | undefined
   let sawRole = false
-  for (const frame of frames) {
+  for (const [index, frame] of frames.entries()) {
     if (nim && usage) {
       // Una segunda declaración hace ambiguo el uso del intento.
       Object.assign(metric, { input: null, output: null, total: null, reasoning: null, difference: null })
     }
-    check(!usage && frame.startsWith('data: '), 'evento')
+    expect(!usage, 'USAGE_AMBIGUOUS')
+    expect(frame.startsWith('data: '), 'FRAMING')
     const json = frame.slice(6)
-    const data = JSON.parse(json)
-    if (nim) checkNimKeys(json)
-    check(data.model === (nim ? nimModel : modelId) && !data.error && Array.isArray(data.choices),
-      'modelo de respuesta')
+    const data = parse('JSON', () => JSON.parse(json))
+    if (nim) parse('DUPLICATE_KEY', () => checkNimKeys(json))
+    expect(data && typeof data === 'object' && !Array.isArray(data), 'SCHEMA')
+    expect(data.model === (nim ? nimModel : modelId), 'MODEL')
+    expect(!data.error && Array.isArray(data.choices), 'SCHEMA')
     if (nim) {
-      check(Object.keys(data).every(k => ['id', 'object', 'created', 'model', 'choices', 'usage'].includes(k)),
-        'esquema NIM')
+      expect(Object.keys(data).every(k => ['id', 'object', 'created', 'model', 'choices', 'usage'].includes(k) ||
+        (single && k === 'prompt_token_ids' && data[k] === null)), 'SCHEMA')
     }
     if (nim && finish !== undefined) {
       // Fixture compatible con un evento final de uso separado.
-      check(data.choices.length === 0, 'evento tras fin')
+      expect(data.choices.length === 0, 'FINISH')
     } else {
-      check(data.choices.length === 1, 'opciones')
+      expect(data.choices.length === 1, 'SCHEMA')
       const choice = data.choices[0]
+      expect(choice && typeof choice === 'object' && !Array.isArray(choice), 'SCHEMA')
       const delta = choice.delta
-      check(choice.index === 0 && delta && typeof delta === 'object' && !Array.isArray(delta) &&
+      expect(choice.index === 0 && delta && typeof delta === 'object' && !Array.isArray(delta) &&
         Object.keys(delta).every(k => k === 'content' || k === 'role') &&
         (delta.role === undefined || delta.role === 'assistant') &&
-        (delta.content == null || typeof delta.content === 'string'), 'delta')
+        (delta.content == null || typeof delta.content === 'string'), 'DELTA')
       if (nim) {
-        check(Object.keys(choice).every(k => ['index', 'delta', 'finish_reason'].includes(k)) &&
-          (delta.role === undefined || (!sawRole && !text && delta.role === 'assistant')) &&
-          (delta.content == null || delta.content.isWellFormed()), 'opción NIM')
+        expect(Object.keys(choice).every(k => ['index', 'delta', 'finish_reason'].includes(k) ||
+          (single && (k === 'logprobs' || k === 'token_ids') && choice[k] === null)), 'SCHEMA')
+        expect((delta.role === undefined || (!sawRole && !text && delta.role === 'assistant')) &&
+          (delta.content == null || delta.content.isWellFormed()), 'DELTA')
         if (delta.role !== undefined) sawRole = true
       }
       text += delta.content ?? ''
       if (choice.finish_reason == null) {
-        check(nim ? data.usage == null : !data.x_groq, 'uso anticipado')
+        expect(nim ? data.usage == null : !data.x_groq, 'USAGE_AMBIGUOUS')
         continue
       }
       finish = choice.finish_reason
       if (nim && data.usage == null) continue
     }
     usage = nim ? data.usage : data.x_groq?.usage
-    check(usage, 'sin uso')
+    expect(usage != null, 'USAGE_MISSING')
+    if (single) {
+      expect(index === frames.length - 1, 'USAGE_AMBIGUOUS')
+      expect(exactKeys(usage, ['prompt_tokens', 'completion_tokens', 'total_tokens', 'completion_tokens_details']) &&
+        usage.completion_tokens_details && exactKeys(usage.completion_tokens_details, ['reasoning_tokens']) &&
+        usage.completion_tokens_details.reasoning_tokens !== null, 'USAGE_SCHEMA')
+    }
     const { prompt_tokens: input, completion_tokens: output, total_tokens: total } = usage
     const reasoning = usage.completion_tokens_details?.reasoning_tokens ?? null
-    check([input, output, total].every(Number.isSafeInteger) &&
+    expect([input, output, total].every(Number.isSafeInteger) &&
       input > 0 && output > 0 && total === input + output &&
-      (reasoning === null || (Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= output)), 'uso')
+      (reasoning === null || (Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= output)), 'USAGE_INVALID')
     // Una medición coherente sigue siendo evidencia aunque exceda el presupuesto.
     Object.assign(metric, { input, output, total, reasoning, difference: input - metric.estimate })
-    if (single) {
-      check(exactKeys(usage, ['prompt_tokens', 'completion_tokens', 'total_tokens', 'completion_tokens_details']) &&
-        usage.completion_tokens_details && exactKeys(usage.completion_tokens_details, ['reasoning_tokens']), 'uso NIM')
-    }
-    check(finish === 'stop', 'truncamiento')
-    if (nim) check(reasoning !== null && reasoning <= reasoningBudget, 'presupuesto de razonamiento')
-    check(input <= 1024 && output <= 512, 'límites')
+    expect(finish === 'stop', 'FINISH')
+    if (nim) expect(reasoning !== null && reasoning <= reasoningBudget, 'LIMIT')
+    expect(input <= 1024 && output <= 512, 'LIMIT')
   }
-  check(complete && text && usage, 'incompleto')
+  if (single) expect(finish === 'stop', 'FINISH')
+  expect(usage, 'USAGE_MISSING')
+  expect(complete, 'DONE')
+  expect(text, 'TEXT')
   if (single) {
-    check(text.trim() && !/<\/?think(?:ing)?\b/i.test(text), 'texto NIM')
+    expect(text.trim() && !/<\/?think(?:ing)?\b/i.test(text), 'TEXT')
     // No reenviar metadatos, identificadores ni eventos originales del proveedor.
     const delta = { role: 'assistant', content: text }
     raw = 'data: ' + JSON.stringify({ model: nimModel, choices: [{ index: 0, delta, finish_reason: 'stop' }] }) +

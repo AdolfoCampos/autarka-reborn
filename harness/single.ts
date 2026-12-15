@@ -176,6 +176,10 @@ export async function runSingle(ticket: Ticket, started: bigint, receive: (signa
     try {
       trial?.cancel()
       const metric = trial?.metrics[0]
+      if (metric && result === 'STOP') {
+        metric.status = 'STOP'
+        metric.rejection ??= 'UNCLASSIFIED'
+      }
       const elapsed = Math.round(profile.global - remaining())
       const latency = callStart === null ? null : Math.round(performance.now() - callStart)
       const report = { result, elapsed, latency, metric: metric ?? null }

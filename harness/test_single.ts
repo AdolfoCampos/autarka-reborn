@@ -7,7 +7,7 @@ import { Socket } from 'node:net'
 import { connect, type PeerCertificate } from 'node:tls'
 import { request, checkRoute, connected, runFixture, type Ticket, type Channel } from './single.js'
 import { fakeChannel } from './single_fixture.js'
-import { nimModel, profile } from './admission.js'
+import { fixture, modelId, nimModel, nimTarget, OfflineTrial, profile, target } from './admission.js'
 
 const messages = [{ role: 'system', content: 'Ensayo local' }, { role: 'user', content: 'uno' }]
 const line = JSON.stringify({ model: nimModel, max_tokens: 512, messages, stream: true })
@@ -171,8 +171,118 @@ async function tests() {
   console.log('SQLite: propietario/modos, ausencia, enlaces, sustitución e identidad comprobados.')
 }
 
+async function sseTests() {
+  const part = (content: string) => 'data: ' + JSON.stringify({
+    id: 'id_privado', model: nimModel, prompt_token_ids: null,
+    choices: [{ index: 0, delta: { content }, finish_reason: null, logprobs: null, token_ids: null }],
+  }) + '\n\n'
+  const base = stream()
+  const tail = base.slice(base.indexOf('\n\n') + 2)
+  const valid = part('válido ') + part('🧪') + tail
+  const usage = base.trim().split('\n\n')[2]
+  let cases = 0
+  async function measure(source: string | Response | Channel['exchange'], rejection?: string) {
+    const ticket = seed()
+    let calls = 0, secret = ''
+    const lines: string[] = []
+    const channel = fakeChannel(async (wire, signal) => {
+      calls++
+      secret = verifyWire(wire)
+      if (typeof source === 'function') return source(wire, signal)
+      return typeof source === 'string' ? sse(source) : source
+    })
+    const run = () => runFixture(ticket, now(), receive, data => lines.push(data), channel)
+    if (rejection) await assert.rejects(run(), /STOP/)
+    else await run()
+    const row = inspect(ticket)
+    assert.ok(row.state === 'closed' && row.reserved === 1536)
+    const report = JSON.parse(String(row.report))
+    const m = report.metric
+    assert.equal(report.result, rejection ? 'STOP' : 'OK')
+    assert.equal(m.status, report.result)
+    assert.equal(m.rejection, rejection)
+    assert.ok(secret && !readFileSync(pathOf(ticket)).includes(secret))
+    assert.doesNotMatch(String(row.report), /id_privado|campo_privado|valor_privado|válido|🧪|prompt_token_ids|logprobs/)
+    if (rejection) assert.equal(lines.length, 0)
+    else {
+      const delta = { role: 'assistant', content: 'válido 🧪' }
+      const clean = { model: nimModel, choices: [{ index: 0, delta, finish_reason: 'stop' }] }
+      assert.deepEqual(lines, [JSON.stringify('data: ' + JSON.stringify(clean) + '\n\ndata: [DONE]\n\n')])
+      assert.deepEqual(m, { bytes: 76, estimate: 588, reserved: 1536, http: 200, status: 'OK',
+        input: 42, output: 512, total: 554, reasoning: 128, difference: -546 })
+    }
+    await assert.rejects(run(), /STOP/)
+    assert.ok(calls === 1 && inspect(ticket).report === row.report)
+    cases++
+    return m
+  }
+  await measure(valid)
+  await measure(base)
+  for (const key of ['prompt_token_ids', 'logprobs', 'token_ids']) {
+    const prop = '"' + key + '":null'
+    await measure(valid.replace(prop, '"' + key + '":false'), 'SCHEMA')
+    const wrong = key === 'prompt_token_ids' ? '"index":' : '"model":'
+    await measure(base.replace(wrong, prop + ',' + wrong), 'SCHEMA')
+    await measure(valid.replace(prop, prop + ',' + prop), 'DUPLICATE_KEY')
+  }
+  for (const [bad, code] of [
+    [valid.replace('"model":', '"campo_privado":"valor_privado","model":'), 'SCHEMA'],
+    [valid.replace(nimModel, 'valor_privado'), 'MODEL'],
+    [valid.replace('content', 'tool_calls'), 'DELTA'],
+    [valid.replace('content', 'reasoning_content'), 'DELTA'],
+    [valid.replace('válido', '<think>valor_privado'), 'TEXT'],
+    [valid.replace('data: ', 'event: '), 'FRAMING'],
+    ['data: {"campo_privado":valor_privado}', 'JSON'],
+    [valid.replace('stop', 'length'), 'FINISH'],
+    [valid.replace('data: [DONE]', ''), 'DONE'],
+    ['x'.repeat(32769), 'SIZE'],
+  ]) await measure(bad, code)
+  await measure(new Response(Uint8Array.of(0xc3), { headers }), 'UTF8')
+  await measure(new Response(null, { status: 429 }), 'RESPONSE')
+  await measure(async () => { throw new Error('valor_privado') }, 'UNCLASSIFIED')
+  await measure(async wire => sse(stream(42, 512, 128, verifyWire(wire))), 'UNCLASSIFIED')
+  for (const [bad, code] of [
+    [valid.replace(usage + '\n\n', ''), 'USAGE_MISSING'],
+    [valid.replace(usage, usage + '\n\n' + usage), 'USAGE_AMBIGUOUS'],
+    [valid.replace('"usage":', '"usage":null,"usage":'), 'DUPLICATE_KEY'],
+    [valid.replace('"reasoning_tokens":128', ''), 'USAGE_SCHEMA'],
+    [valid.replace('"reasoning_tokens":128', '"reasoning_tokens":null'), 'USAGE_SCHEMA'],
+    [valid.replace('"total_tokens":554', '"total_tokens":555'), 'USAGE_INVALID'],
+    [stream(1, 2, 3), 'USAGE_INVALID'],
+  ]) {
+    const m = await measure(bad, code)
+    assert.deepEqual([m.input, m.output, m.total, m.reasoning, m.difference], [null, null, null, null, null])
+  }
+  for (const [input, output, reasoning] of [[1025, 512, 128], [42, 513, 128], [42, 512, 129]]) {
+    const m = await measure(stream(input, output, reasoning), 'LIMIT')
+    assert.deepEqual([m.input, m.output, m.total, m.reasoning, m.difference],
+      [input, output, input + output, reasoning, input - 588])
+  }
+  // La excepción y el diagnóstico no se extienden a los perfiles de dos turnos.
+  const groq = 'data: ' + JSON.stringify({ model: modelId,
+    choices: [{ index: 0, delta: { content: 'prueba' }, finish_reason: 'stop' }],
+    x_groq: { usage: { prompt_tokens: 42, completion_tokens: 8, total_tokens: 50 } },
+  }) + '\n\ndata: [DONE]\n\n'
+  for (const [nim, raw, ok] of [[true, base, true], [true, valid, false],
+    [false, groq, true], [false, groq.replace('[DONE]', ''), false]] as const) {
+    const historical = new OfflineTrial(async () => sse(raw), () => 42, 3072, { nim, calibration: !nim })
+    historical.authorizeTurn('uno')
+    const response = historical.fetch(nim ? nimTarget : target, {
+      method: 'POST', body: nim ? line : line.replace(nimModel, modelId),
+      headers: { authorization: 'Bearer ' + fixture, 'content-type': 'application/json' },
+    })
+    if (ok) assert.equal(await (await response).text(), raw)
+    else await assert.rejects(response, /STOP/)
+    assert.ok(!('rejection' in historical.metrics[0]))
+    assert.equal(historical.metrics[0].status, ok ? 'OK' : 'STOP')
+  }
+  console.log('SSE single:', cases, 'fixtures, texto saneado, códigos en SQLite, reserva 1536 y sin reenvío.')
+  console.log('Perfiles históricos NIM y Groq: 4 controles del parser compartido OK.')
+}
+
 const [phase, arg] = process.argv.slice(2)
-if (phase === 'test') await tests()
+if (phase === 'sse') await sseTests()
+else if (phase === 'test') await tests()
 else if (phase === 'loopback') {
   const socket = new Socket({ fd: Number(arg), readable: true, writable: true })
   assert.equal(socket.remoteAddress, '127.0.0.1')
