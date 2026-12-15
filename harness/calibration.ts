@@ -136,6 +136,10 @@ async function broker(mode: string) {
     } : { model: 'openai/gpt-oss-120b', messages,
       stream: true, max_completion_tokens: 512, reasoning_effort: 'low', include_reasoning: false }))
     requireValid(db.prepare('SELECT reserved FROM trials').get()?.reserved === calls * 1536)
+    if (mode === 'cancel') {
+      trial.cancel()
+      signal.throwIfAborted()
+    }
     if (mode === 'duplicate') {
       const excessive = { prompt_tokens: 1025, completion_tokens: 512, total_tokens: 1537,
         completion_tokens_details: { reasoning_tokens: 128 } }
@@ -150,6 +154,12 @@ async function broker(mode: string) {
   process.stdin.on('error', trial.cancel)
   process.once('SIGINT', trial.cancel)
   try {
+    if (mode === 'eof') {
+      await assert.rejects(receive(maxRequest), /STOP/)
+      assert.ok(process.stdin.readableEnded && trial.stopped && calls === 0 && trial.reserved === 0)
+      console.error('EOF sin entrega.')
+      return
+    }
     for (const turn of turns) {
       const line = await receive(maxRequest)
       if (turn === turns[1]) {
@@ -158,9 +168,13 @@ async function broker(mode: string) {
       }
       if (mode !== 'success') {
         await assert.rejects(accept(line), /STOP/)
-        assert.ok(trial.stopped && calls === 1)
+        assert.ok(trial.stopped && calls === (mode === 'invalid' ? 0 : 1))
         if (mode === 'duplicate') {
           assertAmbiguousUsage(trial)
+        } else if (mode === 'invalid') {
+          assert.ok(line === '{}' && trial.reserved === 0)
+        } else if (mode === 'cancel') {
+          assert.ok(trial.reserved === 1536 && trial.metrics[0].status === 'STOP' && trial.metrics[0].http === null)
         } else assert.equal(trial.metrics[0]?.http, Number(mode))
         write('STOP', maxReply)
         return
@@ -202,7 +216,8 @@ async function agent(mode: string) {
     init.signal?.addEventListener('abort', cancel, { once: true })
     let line
     try {
-      write(init.body, maxRequest)
+      if (mode === 'eof') { process.stdout.end(); throw new Error('STOP') }
+      else write(mode === 'invalid' ? '{}' : init.body, maxRequest)
       line = await receive(maxReply)
     } finally {
       init.signal?.removeEventListener('abort', cancel)
@@ -436,7 +451,7 @@ const [, , phase, mode] = process.argv
 try {
   await denySockets()
   if (phase === 'agent') await agent(mode)
-  else if (phase === 'success' || phase === '429' || (nim && (phase === '202' || phase === 'duplicate'))) await broker(phase)
+  else if (phase === 'success' || phase === '429' || (nim && ['202', 'duplicate', 'invalid', 'cancel', 'eof'].includes(phase))) await broker(phase)
   else if (phase === 'negative') await negatives()
   else throw new Error('STOP')
 } finally {

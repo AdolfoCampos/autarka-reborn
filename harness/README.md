@@ -121,3 +121,52 @@ El intermediario emite un resumen numérico por ensayo en stderr, también al de
 Los dos procesos comprueban EPERM bajo seccomp. Se prueba SAN sintético, sin TLS real. Comparten usuario y archivos. Antes de tráfico, verificar identidad separada, aislamiento de archivos, WSL/interop, almacenamiento protegido, custodia temporal exclusiva del intermediario y revocación, TLS y salida denegada salvo ruta fija sin proxy alternativo ni redirecciones. No se modificó WSL.
 
 [Cuenta Developer](https://docs.api.nvidia.com/nim/docs/product) solo para desarrollo y prototipos. El [catálogo](https://build.nvidia.com/nvidia/nemotron-3-5-lightning-30b-a3b) y hasta 40 RPM anunciadas no acreditan acceso autenticado, TPM, RPD, cuota restante, privacidad, retención ni coste. Excluir datos personales y confidenciales. Verificar cuenta, plan sin cargos, cuotas y conciliación antes/después. El [antecedente Groq](../docs/PROVIDER-LIMITS.md) conserva atribución técnica parcial separada de NIM. Elevar discrepancias a DIRECCIÓN. Cualquier ejecución real exige verificar estos mínimos y obtener nueva autorización específica.
+
+## R-001.5 · Lanzador transitorio de prueba DynamicUser
+
+[Autorización de alcance](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7729722641) y [antecedente local](https://github.com/AdolfoCampos/autarka-reborn/issues/20#issuecomment-7729694254). Solo NIM offline. El ensayo preliminar no acredita la integración.
+
+### Revisión y ejecución
+
+Desde un checkout revisado en Linux x86-64, con Python ≥3.11, libseccomp, Node v24.22.3 y el grafo existente. Sin instalar nada. Como usuario ordinario, desde la raíz:
+
+```sh
+cd harness
+python3 -Bu check.py --dynamic-check
+```
+
+Verifica referencias, compila bajo seccomp, obtiene un inventario con registerHooks en una calibración aislada y ejecuta seis escenarios con el agente real desde la copia temporal. Comprueba la construcción del comando y fallos del supervisor (ejecutable ausente, timeout, recolección de hijos y rechazo de unidad/modo ajenos). Usa /tmp. Ambos procesos conservan la misma identidad. No invoca sudo ni acredita systemd.
+
+**Solo en WSL tras revisión de EXECUTION del diff y del comando**, con PID 1 systemd 259, checkout y HOME en /home, desde harness, en la terminal local del fundador. Si la política existente requiere autenticación, validar sudo en esa terminal antes de la prueba con `sudo -v`. No pasar contraseñas al lanzador. Ejecutar exclusivamente:
+
+```sh
+python3 -Bu check.py --dynamic-local
+```
+
+No anteponer sudo a Python. La comprobación previa detiene el modo local si faltan capacidades. El supervisor no acepta opciones de unidad, rutas ni comandos desde los mensajes. Revisar en [dynamic_user.py](dynamic_user.py) las constantes PROPERTIES, HOST, service y pair. Para cada escenario únicamente genera esta invocación privilegiada, como vector sin shell (campos entre ángulos generados por el supervisor):
+
+```text
+/usr/bin/sudo -n /usr/bin/systemd-run --system --quiet --wait --pipe --collect
+  --service-type=exec --expand-environment=no --unit=reborn-<16 hex>.service
+  <una opción --property= por cada entrada fija de PROPERTIES>
+  --property=BindReadOnlyPaths=/var/tmp/reborn-<8 caracteres>/app:/run/reborn:norbind
+  --property=RuntimeMaxSec=<25s o 3s en timeout>
+  -- /usr/bin/env -i LC_CTYPE=C.UTF-8 HOME=/tmp NODE_ENV=test DO_NOT_TRACK=1 MASTRA_TELEMETRY_DISABLED=1
+  /usr/bin/python3 -I -B -S /run/reborn/guard.py <modo> <uid> <gid> <pid broker>
+  <directorio privado broker> <inode namespace usuario> <inode namespace red> <SHA-256 copia>
+```
+
+La unidad ejecuta env, Python y Node con DynamicUser. Ningún script del repositorio se ejecuta como root. El servicio recibe tres pipes sin TTY, dos para el protocolo y stderr para diagnóstico. Se exige el entorno exacto antes de reemplazar la guarda mediante execve. No se entrega el contenido del señuelo. El identificador ficticio del SDK sigue siendo el de #23.
+
+### Qué comprobar
+
+- El supervisor sin privilegios usa umask 0077. Comprueba el binario por SHA-256 y los paths y bytes de las dependencias cargadas (477 módulos y 40 manifiestos) contra las huellas NODE y DEPS registradas en Cloud. Se añade únicamente Node, tres JS compilados, package.json y guard.py. Se comprueban rutas canónicas, enlaces, modos y hashes durante la copia. Directorio exterior 0700, árbol interior 0555, archivos 0444 salvo Node 0555. El servicio vuelve a comprobar el árbol y el montaje de solo lectura. Un binario distinto, incluso con la misma versión, exige STOP y cotejo con EXECUTION. Las huellas comparan con lo probado, sin acreditar procedencia criptográfica del proveedor.
+- El broker conserva seccomp, identidad del usuario ordinario, directorio temporal 0700, señuelo aleatorio y SQLite 0600 por caso. [guard.py](guard.py) comprueba UID/GID temporales diferentes en el mismo namespace de usuario, grupos, capacidades, NoNewPrivileges, seccomp, namespace de red distinto, descriptores, denegación de escritura de código y apertura de archivos privados por ruta conocida. Comprueba /proc del broker, señales, rutas WSL, sockets IPv4/IPv6/Unix, socketpair, connect, bind, unshare e io_uring_setup (425 en x86-64). Debe aparecer Guard OK con identidades y modo en cada unidad.
+- ProtectProc=invisible oculta procesos de otros usuarios. RestrictNamespaces restringe creación y cambio de namespaces. Se deniegan también setns, unshare, montaje y depuración. PrivateDevices, PrivateTmp, ProtectHome, ProtectSystem y las restricciones del kernel complementan la identidad. /run se sustituye por tmpfs de solo lectura con la copia montada explícitamente. Se ocultan /mnt, /init y rutas auxiliares de WSL. Fuentes oficiales v259 de [systemd.exec](https://github.com/systemd/systemd/blob/v259/man/systemd.exec.xml) y [systemd-run](https://github.com/systemd/systemd/blob/v259/man/systemd-run.xml). Si falla una protección, detenerse y comunicar unidad, modo y error saneado. Revisar compatibilidad en el entorno autorizado sin retirar la propiedad.
+- Éxito de dos turnos con 3072 reservados. 429, uso ambiguo y cancelación durante entrega retienen 1536. IPC inválido y EOF previo a entrega conservan cero. Se comprueba SQLite tras el cierre, sin reenvíos ni texto parcial. Se mantienen límites 768/32768, perfil fijo y reloj reducido de #23. Solo en local se añaden fallo de exec del agente dentro del servicio (127) y SIGTERM por RuntimeMaxSec a los 3 s en la guarda. Ambos esperan EOF y cero entregas.
+
+### Limpieza y alcance
+
+El supervisor cierra pipes, recoge los procesos y comprueba con systemctl list-units y /run/systemd/transient la desaparición de cada unidad después de --collect. Si persiste, la única limpieza privilegiada prevista es `/usr/bin/sudo -n /usr/bin/systemctl --system stop reborn-<16 hex>.service` para el nombre exacto impreso por esa corrida. Volver a comprobar su ausencia. Los temporales se retiran al salir. Ante interrupción irrecuperable como SIGKILL, inspeccionar la unidad exacta y los temporales propios antes de cualquier limpieza. No borrar por patrón ni cambiar permisos de HOME. No hay instalación de servicio ni cambios de host.
+
+Se presupone confiable el usuario que prepara y revisa los artefactos, junto con el kernel y systemd. Las comprobaciones cubren rutas y permisos concretos, sin demostrar aislamiento universal de Windows, inmunidad frente a código hostil, ni protección frente a otros procesos del mismo propietario. No se usa Bubblewrap. Siguen pendientes la custodia real, almacenamiento duradero, TLS, cuotas, privacidad, semántica de tokens y tratamiento histórico Groq. Sin autorización de tráfico.

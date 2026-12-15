@@ -1,4 +1,5 @@
 """Linux: compilar y probar con seccomp, sin heredar credenciales."""
+from contextlib import nullcontext
 import ctypes as c
 import errno
 import http.client
@@ -16,12 +17,18 @@ def restrict():
     ctx = c.c_void_p(lib.seccomp_init(0x7fff0000))  # SCMP_ACT_ALLOW
     if not ctx:
         raise RuntimeError('seccomp_init')
-    for name in (b'socket', b'connect', b'bind', b'io_uring_setup'):
+    for name in (b'socket', b'socketpair', b'connect', b'bind', b'io_uring_setup'):
         nr = lib.seccomp_syscall_resolve_name(name)
         if nr < 0 or lib.seccomp_rule_add(ctx, 0x50000 | errno.EPERM, nr, 0):
             raise RuntimeError(name)
     if lib.seccomp_load(ctx):
         raise RuntimeError('seccomp_load')
+    try:
+        socket.socketpair()
+    except PermissionError:
+        pass
+    else:
+        raise RuntimeError('socketpair disponible')
     for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
         try:
             socket.socket(family)
@@ -29,16 +36,20 @@ def restrict():
             continue
         raise RuntimeError('Red disponible')
 
+dynamic = sys.argv[1:] in (['--dynamic-check'], ['--dynamic-local'])
+if dynamic:
+    import dynamic_user
+    dynamic_user.preflight(sys.argv[1] == '--dynamic-local')
 nim = sys.argv[1:] == ['--nim']
 focused = sys.argv[1:] == ['--calibration']
 if not focused:
     subprocess.run(['python3', 'verify.py'], check=True)
-with tempfile.TemporaryDirectory(dir='.') as tmp, socket.socket() as listener:
+with tempfile.TemporaryDirectory(dir='.') as tmp, (nullcontext() if dynamic or nim or focused else socket.socket()) as listener:
     node = shutil.which('node')
     env = {'HOME': os.path.abspath(tmp), 'MASTRA_TELEMETRY_DISABLED': '1',
            'DO_NOT_TRACK': '1', 'NODE_ENV': 'test'}
     sources = ['calibration.ts', 'native.ts']
-    if not focused:
+    if not focused and not dynamic:
         sources.extend(['offline.ts', 'restart.ts'])
         if not nim:
             sources.extend(['probe.ts', 'session.ts'])
@@ -47,6 +58,9 @@ with tempfile.TemporaryDirectory(dir='.') as tmp, socket.socket() as listener:
                     '--outDir', tmp, *sources], env=env, preexec_fn=restrict,
                    check=True, timeout=60, stdin=subprocess.DEVNULL)
     print('Tipos y compilación OK. Seccomp deniega sockets IPv4, IPv6 y Unix.')
+    if dynamic:
+        dynamic_user.run(node, tmp, env, restrict, sys.argv[1] == '--dynamic-local')
+        sys.exit(0)
     calibration = [node, tmp + '/calibration.js']
     for case in (['groq', 'nim'] if not focused else ['groq']):
         print('Prueba aislada:', case)
