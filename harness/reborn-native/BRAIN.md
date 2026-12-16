@@ -10,11 +10,15 @@ La prueba crea dos equipos en procesos independientes, comprueba el vínculo Dir
 (
   set -o pipefail
   cd harness || exit 1
+  node="$HOME/.local/opt/node-v24.22.3-linux-x64/bin/node"
   rc=0
-  env -i MASTRA_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 "$(type -P node)" reborn-native/test-brain.mjs >/dev/null 2>&1 || rc=$?
+  printf '%s  %s\n' a7ec1b37e6ff9d187e4198c5b6df9a4eb1c74dd31804fb3bac55cc4ceca1ac01 "$node" | sha256sum --check --status || rc=1
+  if (( rc == 0 )); then
+    env -i MASTRA_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 "$node" reborn-native/test-skill.mjs >/dev/null 2>&1 || rc=$?
+  fi
   estado=STOP
   if (( rc == 0 )); then estado=PASS; fi
-  printf 'R-003 LibSQL %s exit=%d\n' "$estado" "$rc" | tee /dev/tty | clip.exe || exit 1
+  printf 'R-003 Skill %s exit=%d\n' "$estado" "$rc" | tee /dev/tty | iconv -f UTF-8 -t UTF-16LE | /mnt/c/Windows/System32/clip.exe || exit 1
   exit "$rc"
 )
 ```
@@ -23,6 +27,16 @@ La prueba crea dos equipos en procesos independientes, comprueba el vínculo Dir
 
 Para D-006, la ruta mínima es definir una competencia revisada con `createSkill` de `@mastra/core/skills` y resolver `Agent.skills` por solicitud. El servidor aporta permisos verificados en RequestContext. Devolver solo las Skills permitidas y una lista vacía por defecto. La evaluación offline con `listSkills` obtuvo una competencia ficticia con permiso y cero al cambiar de contexto. Reservar publicación y cambios de instrucciones a revisión explícita.
 
-Mastra incorpora SkillsProcessor para el catálogo y las herramientas skill, skill_read y skill_search para carga selectiva. Workspace permite compartir archivos entre agentes. Para una primera competencia individual basta la definición en código. El Director dedica sus dos pasos a delegar y responder y Mafer tiene toolChoice none. Activar herramientas de Skills requeriría revisar ese contrato y validar su uso por separado. La prueba cubre visibilidad del catálogo.
+SkillsProcessor publica el catálogo. En el contexto autorizado Mafer dedica el primer paso a la herramienta nativa skill y el segundo a responder. La prueba intercepta únicamente fetch, exige que el segundo mensaje de herramienta contenga las instrucciones cargadas y comprueba el texto sintético. El servidor fija maferPrioridades a true según la autorización del usuario. Mastra propaga ese contexto a los subagentes. Con el contexto ordinario Mafer conserva un paso.
 
-Fuentes instaladas en `@mastra/core/dist/docs/references/` · `docs-skills.md`, `docs-sandbox-skills.md` y `reference-processors-skills-processor.md`.
+## Demostración conjunta preparada
+
+Tras autorización específica, en un directorio temporal privado y un archivo nuevo, el primer proceso usa el modo guardar de test-brain.mjs con la ruta del archivo. Cierra tras persistir «Aurora tiene prioridad 2.». En un segundo proceso, el operador autorizado invoca demostrarTrasReinicio de demo-brain.mjs con esa ruta y la custodia aprobada. El prompt añade solo Luna. Aceptar únicamente una delegación, cargada=true y la respuesta del Director con Aurora 2 seguida de Luna 3. Hasta cuatro llamadas de modelo en total en el segundo proceso. Registrar solo veredicto y salida saneados con la copia anterior. Detenerse ante fallo. La ejecución conjunta queda pendiente.
+
+## Búsqueda nativa
+
+LibSQLVector 1.34.0 admite createIndex, upsert y query con dimensión fija, topK y filtro. En memoria, el índice coseno de dimensión 2 devolvió Aurora para [1,0] frente a Luna [0,1]. Son vectores construidos para comprobar la API. Para recuperar por significado, Memory admite vector y embedder junto con semanticRecall. Documentos y consultas requieren el mismo modelo de embeddings y dimensión. La memoria actual recupera historial por hilo.
+
+Workspace.search admite BM25 local y, al configurar bm25, vectorStore y embedder, combina ambos en modo hybrid. Para D-006, delimitar de origen el corpus por recurso autorizado: el filtro vectorial no restringe coincidencias exclusivas de BM25. La utilidad semántica requiere evaluar consultas y resultados relevantes sobre corpus ficticio. NVIDIA NIM ofrece modelos dedicados como NV-EmbedQA para documentos y consultas: evaluar despliegue local ya disponible o endpoint de embeddings homologado, compatibilidad de dimensión, privacidad, cuota y autorización antes de elegir. No se ha acreditado un embedder local instalado ni ejecutado embeddings externos.
+
+Referencias instaladas: @mastra/core/dist/docs/references/docs-skills.md, reference-processors-skills-processor.md y docs-sandbox-search.md; @mastra/libsql/dist/vector/index.d.ts.

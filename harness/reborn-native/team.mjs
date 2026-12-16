@@ -2,6 +2,15 @@ import { Agent } from "@mastra/core/agent";
 import { Memory } from "@mastra/memory";
 import { InMemoryStore } from "@mastra/core/storage";
 
+import { createSkill } from "@mastra/core/skills";
+
+const prioridades = createSkill({
+  name: "gestion-prioridades",
+  description: "Ordena tareas y aplica cambios de prioridad.",
+  instructions: "Comprueba cada par tarea-prioridad contra el último ajuste. Conserva los valores restantes y ordena la lista de menor a mayor."
+});
+const permitePrioridades = ({ requestContext }) => requestContext?.get("maferPrioridades") === true;
+
 const settings = { maxRetries: 0, timeout: { totalMs: 30000 } };
 const providerOptions = {
   nvidia: { stream: false, chat_template_kwargs: { enable_thinking: false } }
@@ -13,10 +22,16 @@ export function crearEquipo(apiKey, storage = new InMemoryStore()) {
     id: "mafer", name: "Mafer", description: "Ordena y actualiza tareas conservando sus prioridades.",
     instructions: "Ordena las tareas por prioridad numérica ascendente. Devuelve cada nombre junto con su prioridad. Aplica las modificaciones más recientes a los datos anteriores, conserva las demás prioridades. Si faltan datos, indica cuáles.",
     model,
-    defaultOptions: {
-      maxSteps: 1, toolChoice: "none",
+    skills: context => permitePrioridades(context) ? [prioridades] : [],
+    defaultOptions: context => ({
+      ...(permitePrioridades(context) ? {
+        maxSteps: 2,
+        prepareStep: ({ stepNumber }) => ({
+          toolChoice: stepNumber === 0 ? { type: "tool", toolName: "skill" } : "none"
+        })
+      } : { maxSteps: 1, toolChoice: "none" }),
       modelSettings: { ...settings, maxOutputTokens: 64 }, providerOptions
-    }
+    })
   });
 
   const director = new Agent({
@@ -34,10 +49,10 @@ export function crearEquipo(apiKey, storage = new InMemoryStore()) {
   return { director, mafer };
 }
 
-export function turnoDirector(director, thread, prompt, abortSignal, delegation) {
+export function turnoDirector(director, thread, prompt, abortSignal, delegation, requestContext) {
   return director.generate(prompt, {
     memory: { resource: "usuario-ficticio", thread },
-    abortSignal,
+    abortSignal, requestContext,
     maxSteps: 2,
     prepareStep: ({ stepNumber }) => ({
       toolChoice: stepNumber === 0 ? { type: "tool", toolName: "agent-mafer" } : "none"
