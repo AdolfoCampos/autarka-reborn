@@ -46,3 +46,7 @@ echo "Revoca la clave temporal ahora. No repitas la sesion."
 exit "$rc"
 )
 ```
+
+### Resultado final observado · 16/12/2026
+
+[Dictamen semántico EXECUTION](https://github.com/AdolfoCampos/autarka-reborn/issues/2#issuecomment-7783542093) sobre SHA `9ac31288dc99b3965f5080cb3f7fcf742ddef863`: COMPLETE estructural, dos turnos, una delegación y una devolución por turno. T1: los tres valores se conservaron en el handoff y ambas respuestas, pero la lista inicial ordenó 3 antes de 2 y Director no detectó el error. T2: el usuario cambió solo ventas a 1, handoff incluyó valores completos y ambos agentes devolvieron el orden correcto 1, 2, 3 sin modificar los otros valores. Se acredita colaboración y ajuste de contexto real; no se afirma revisión infalible ni PASS semántico integral de la sesión. La autorización está consumida, revocación por confirmar en #2. No repetir; decisión de aceptación acotada pendiente en #2. Esta actualización es exclusivamente documental.
