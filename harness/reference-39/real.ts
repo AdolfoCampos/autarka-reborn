@@ -55,7 +55,8 @@ async function once() {
       code: result.finishReason === 'error' ? 'UNKNOWN' : result.toolCalls.length ? 'TOOL_CALL'
         : !text ? 'EMPTY_TEXT' : 'REDACTED' }),
     inputTokens: usage?.inputTokens ?? null, outputTokens: usage?.outputTokens ?? null,
-    totalTokens: usage?.totalTokens ?? null, reasoningTokens: usage?.reasoningTokens ?? null,
+    totalTokens: usage?.totalTokens ?? null,
+    reasoningTokens: usage?.reasoningTokens || null,
   }
 }
 

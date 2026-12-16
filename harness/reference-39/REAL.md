@@ -8,7 +8,7 @@
 
 En Node 24.22.3 y Mastra 1.89.0 con los permisos de este procedimiento y seccomp sin red, se sustituyó únicamente fetch. El [ejemplo NVIDIA del modelo](https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b/apireference) orienta el fixture sintético con system_fingerprint textual y uso sin desglose. Una llamada alcanzó el transporte de prueba y devolvió «uno». Un 401 ficticio produjo AI_APICallError en generate. El STOP original de 1131 ms carece de diagnóstico suficiente para atribuir causa o confirmar HTTP.
 
-Las fases son input, setup, generate y output. thrown identifica una excepción y returned un error de FullOutput. Se conservan solo códigos conocidos y statusCode entero de AI_APICallError. UNKNOWN y null indican falta de evidencia. El SDK puede normalizar razonamiento ausente a cero. Ese cero no acredita consumo observado.
+Las fases son input, setup, generate y output. thrown identifica una excepción y returned un error de FullOutput. Se conservan solo códigos conocidos y statusCode entero de AI_APICallError. UNKNOWN y null indican falta de evidencia. El SDK asigna cero cuando falta el desglose de razonamiento. El informe conserva un recuento positivo y publica `null` tanto para cero como para ausencia, porque este campo del SDK los hace indistinguibles. La aceptación del texto es independiente de esa métrica.
 
 ## Preflight sin clave
 
@@ -39,7 +39,7 @@ autarka41_preflight
 
 ## Solo tras nueva autorización y preflight completo
 
-Comprobar previamente que iconv y clip.exe ya están disponibles en WSL y que el portapapeles es privado. La copia automática toma solo el informe de FD 3 y el código de salida de la tubería. Si falla, conservar la salida saneada sin repetir la sesión. Tener lista la revocación en el portal. Emitir una única clave temporal y ejecutar el bloque una sola vez. Introducirla exclusivamente en la solicitud privada sin eco. Nunca en comandos, variables de entorno, archivos, chat, registros ni capturas. No copiar secretos junto con resultados. El proceso recibe la clave por pipe, sin caché solicitada. No se garantiza el borrado de copias en memoria.
+Comprobar previamente que iconv y clip.exe ya están disponibles en WSL y que el portapapeles es privado. Cuando la tubería termina, se copian el informe de FD 3 y su código de salida. Con FD 3 vacío se copia el marcador fijo `STOP sin informe` y el procedimiento termina con fallo. Un STOP previo en preflight o una interrupción que termine el shell antes de la copia puede dejar el contenido anterior en el portapapeles. La copia real queda pendiente de una comprobación inocua en WSL con texto ficticio, sin clave, tráfico ni instalación. Si falla, conservar la salida saneada sin repetir la sesión. Tener lista la revocación en el portal. Emitir una única clave temporal y ejecutar el bloque una sola vez. Introducirla exclusivamente en la solicitud privada sin eco. Nunca en comandos, variables de entorno, archivos, chat, registros ni capturas. No copiar secretos junto con resultados. El proceso recibe la clave por pipe, sin caché solicitada. No se garantiza el borrado de copias en memoria.
 
 ```bash
 (
@@ -52,10 +52,16 @@ Comprobar previamente que iconv y clip.exe ya están disponibles en WSL y que el
       /usr/bin/env -i HOME=/nonexistent MASTRA_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 \
         "$node41" --permission --allow-fs-read="$PWD" reference-39/real.ts 3>&1 >/dev/null 2>&1
   ); then rc=0; else rc=$?; fi
-  [[ -n $report ]] || { echo 'STOP sin informe' >&2; exit 1; }
-  printf '%s\nexit=%d\n' "$report" "$rc"
-  printf '%s\nexit=%d\n' "$report" "$rc" | iconv -f UTF-8 -t UTF-16LE | clip.exe ||
+  pipeline_rc=$rc
+  if [[ -z $report ]]; then
+    report='STOP sin informe'
+    if (( rc == 0 )); then rc=1; fi
+  fi
+  printf '%s\nexit=%d\n' "$report" "$pipeline_rc"
+  printf '%s\nexit=%d\n' "$report" "$pipeline_rc" | iconv -f UTF-8 -t UTF-16LE | clip.exe || {
     echo 'Copia no confirmada. No repetir.' >&2
+    if (( rc == 0 )); then rc=1; fi
+  }
   exit "$rc"
 )
 ```
