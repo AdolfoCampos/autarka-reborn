@@ -1,18 +1,31 @@
 # AUTARKA | Núcleo nativo REBORN (R-001)
 
-Referencia candidata 0.1, Bloque 04 (#47). Un agente Mastra, modelo NVIDIA Nemotron y memoria oficial temporal en RAM. El único módulo del núcleo es `agent.mjs`; `demo.mjs` es exclusivamente un procedimiento de aceptación y no un componente de producto. No importa módulos del Harness histórico ni sustituye transporte, memoria o cancelación nativos. Se ubica bajo harness solo para resolver las dependencias existentes.
+Referencia 0.1, Bloque 04 (#47), validada funcionalmente en la sesión supervisada del 16/12/2026. Un agente Mastra, modelo NVIDIA Nemotron y memoria oficial temporal en RAM. El único módulo del núcleo es `agent.mjs`; `demo.mjs` es exclusivamente un procedimiento de aceptación y no un componente de producto. No importa módulos del Harness histórico ni sustituye transporte, memoria o cancelación nativos. Se ubica bajo harness solo para resolver las dependencias existentes.
 
 ## Requisitos y límites
 
 - WSL Ubuntu, Node 24.22.3, Mastra Core 1.89.0 y Memory 1.44.0; dependencias existentes del lockfile de harness. No instalar ni cambiar el lockfile como parte del ensayo.
 - NVIDIA Free Endpoint del modelo `nvidia/nemotron-3.5-lightning-30b-a3b`, sin aviso de cobro, clave temporal nueva aportada privadamente por el operador; revocarla al finalizar o ante STOP. No guardar ni imprimir clave. Presupuesto incremental autorizado $0 MXN.
-- La autorización registrada en #47 habilita **solo dos turnos**, una sesión supervisada, sin reintentos; este documento no concede autorización para ejecuciones posteriores. No utilizar datos reales. No ejecutar si cambió la condición gratuita.
+- La autorización registrada en #47 habilitó **solo dos turnos**, una sesión supervisada, sin reintentos, y está consumida; este documento no concede autorización para ejecuciones posteriores. No utilizar datos reales. No ejecutar si cambió la condición gratuita.
 - Opciones nativas acreditadas: una etapa, sin herramientas, reintentos 0, máximo 64 tokens de salida configurados, timeout SDK 30 s, stream false, thinking false. No son garantía de facturación, conteo preventivo, ni frontera de red de producción. La excepción de red es supervisada, no aislamiento efectivo certificado.
 - Memoria RAM por instancia; se pierde al cerrar el proceso. La instrucción SIN DATO pertenece a esta demostración, no es una política universal.
 
 ## Arranque y comprobación
 
-Desde una terminal WSL nueva, obtener el commit exacto revisado de la rama del PR y situar el checkout en él solo si el árbol local está limpio. No reinstalar deps. Confirmar SHA con `git rev-parse HEAD`. Ejecutar el bloque siguiente una sola vez bajo la autorización del #47. Generar o usar la clave temporal únicamente para el endpoint gratuito comprobado; pegarla en el prompt oculto, nunca en la orden o en el chat.
+Desde una terminal WSL nueva, obtener el commit exacto revisado de la rama del PR y situar el checkout en él solo si el árbol local está limpio. No reinstalar deps. Confirmar SHA con `git rev-parse HEAD`. El bloque siguiente documenta la ejecución acreditada; no volver a ejecutarlo sin una autorización específica. Generar o usar la clave temporal únicamente para el endpoint gratuito comprobado; pegarla en el prompt oculto, nunca en la orden o en el chat.
+
+En el equipo HP del fundador, la autenticación de GitHub desde WSL usó el CLI previamente instalado y autenticado en Windows. Si es necesario sincronizar la rama de aceptación, el procedimiento que funcionó fue:
+
+```sh
+cd ~/autarka-reborn || exit 1
+[ -z "$(git status --porcelain)" ] || exit 1
+GIT_TERMINAL_PROMPT=0 git \
+  -c credential.helper= \
+  -c 'credential.helper=!"/mnt/c/Program Files/GitHub CLI/gh.exe" auth git-credential' \
+  fetch origin execution/r001-naked-47 || exit 1
+```
+
+No crear tokens ni modificar la configuración global de Git. El SHA de ejecución acreditada fue `729606a64849baf91d117c6abd721bbe0124eda7`; para una futura sesión autorizada, usar el SHA revisado aplicable, no asumir que cualquier HEAD es válido.
 
 ```bash
 (
@@ -61,6 +74,6 @@ Ctrl+C solicita cancelación local mediante AbortController; el terminal puede i
 - #44 / #41 NAKED-002: respuesta de eco real reportada por operador.
 - #45: memoria RAM, continuidad A y separación A/B, con evidencia complementaria tras corregir solo instrucciones.
 - #46: cancelación local offline mediante fetch interceptado (no es una prueba remota), y medida real SDK de 598 ms, 1 paso, 64/8/72 tokens.
-- #47: integración y dos turnos de aceptación pendientes de reporte del arranque limpio. No se reejecutan las pruebas de separación ni de cancelación si el recorrido se conserva.
+- #47: [aceptación funcional real reportada por operador](https://github.com/AdolfoCampos/autarka-reborn/issues/47#issuecomment-7782510292), SHA `729606a64849baf91d117c6abd721bbe0124eda7`, PASS, EXIT 0; A1 OK, 494 ms, 65/2/67 tokens SDK; A2 cacazul, 444 ms, 105/5/110 tokens SDK; ambos finish stop y un paso. Total SDK 177 tokens. Autorización consumida, revocación a confirmar en el Issue. No repetir las pruebas de separación, cancelación ni los turnos de aceptación. La actualización documental posterior no cambia el agente ni la demostración.
 - #20 y #19 mantienen pendientes históricos de control preventivo, autorización duradera, frontera de red, economía/conciliación y maduración; no se sustituyen por esta referencia ni se declara producción liberada. No activa #2.
 
