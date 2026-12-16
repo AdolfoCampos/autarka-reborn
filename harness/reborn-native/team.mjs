@@ -7,7 +7,7 @@ const providerOptions = {
   nvidia: { stream: false, chat_template_kwargs: { enable_thinking: false } }
 };
 
-export function crearEquipo(apiKey) {
+export function crearEquipo(apiKey, storage = new InMemoryStore()) {
   const model = { id: "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b", apiKey };
   const mafer = new Agent({
     id: "mafer", name: "Mafer", description: "Ordena y actualiza tareas conservando sus prioridades.",
@@ -24,7 +24,7 @@ export function crearEquipo(apiKey) {
     instructions: "Delega a Mafer la lista actual de tareas con sus prioridades y el ajuste solicitado. Usa el contexto de la conversación. La instrucción más reciente del usuario prevalece para los campos que modifica. Tras recibir el resultado, revísalo con la solicitud y devuelve la lista completa con sus prioridades. Si faltan datos, indícalo.",
     model, agents: { mafer },
     memory: new Memory({
-      storage: new InMemoryStore(),
+      storage,
       options: {
         lastMessages: 6, generateTitle: false, semanticRecall: false,
         workingMemory: { enabled: false }, observationalMemory: false
