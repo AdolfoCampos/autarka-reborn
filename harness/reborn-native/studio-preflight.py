@@ -1,7 +1,6 @@
 """Comprobación focal de configuración y stream nativos. Sin tráfico ni clave real."""
 from pathlib import Path
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -19,17 +18,12 @@ try:
         raise RuntimeError("versiones")
 
     phase = "aislamiento"
-    sys.argv = ["check.py", "--transport-check"]
-    prelude, marker, _ = (root/"check.py").read_text().partition(
-        "if transport:\n    from supervisor import launch")
-    if not marker:
-        raise RuntimeError("filtro")
-    exec(prelude)
-    restrict()
-    print("RED: BLOQUEADA")
-
+    source = (root/"reborn-native/test-demo-brain.py").read_text()
+    start = source.index("    # El filtro focal")
+    end = source.index("    # Declaraciones", start)
+    exec(source[:source.index("def main():")] + source[start:end].replace("\n    ", "\n").lstrip())
     with tempfile.TemporaryDirectory(prefix="autarka-studio-") as tmp:
-        env = {"HOME":tmp, "PATH":str(node.parent)+":/usr/bin:/bin",
+        env = {"AUTARKA_OFFICE_SANDBOX":"1","HOME":tmp, "PATH":str(node.parent)+":/usr/bin:/bin",
                "MASTRA_TELEMETRY_DISABLED":"1","DO_NOT_TRACK":"1",
                "NVIDIA_API_KEY":"FICTICIA","AUTARKA_OFFICE_DB":str(Path(tmp)/"office.db"),
                "npm_config_offline":"true"}
@@ -44,6 +38,7 @@ try:
         print("CLI DIR:", "--dir" in cli.stdout)
         phase = "stream"
         source = r"""
+import assert from "node:assert/strict";
 const report = {status:"STOP",phase:"config",agents:[],calls:[],error:null};
 let mastra;
 try {
@@ -58,10 +53,39 @@ try {
     report.calls.push(flags);
     if (!flags.destination || !flags.stream || !flags.thinkingDisabled)
       throw new Error("transport");
+    const tools = body.tools?.map(t => t.function.name) ?? [];
+    const input = JSON.stringify(body.messages);
+    const call = (id,name,args) => ({tool_calls:[{index:0,id,type:"function",
+      function:{name,arguments:JSON.stringify(args)}}]});
+    let delta = {content:"FICTICIO"};
+    if (report.phase === "director" || report.phase === "mafer") {
+      assert(input.includes("Oficina Virtual IA"));
+      if (report.phase === "mafer") {
+        assert(!input.includes("gestion-prioridades"));
+        for (const skill of ["diagnostico-comercial","plan-produccion","revision-calidad","entrega-y-soporte"])
+          assert(input.includes(skill));
+      }
+    }
+    if (report.phase === "disabled") {
+      assert(!tools.includes("skill") && !tools.includes("revisarPropuesta"));
+      assert(!input.includes("diagnostico-comercial"));
+      report.disabled = (report.disabled ?? 0) + 1;
+    }
+    if (report.phase === "delegation") {
+      if (report.calls.length === 3 && tools.includes("agent-mafer"))
+        delta = call("delegar","agent-mafer",{prompt:"Diagnóstico ficticio",threadId:null,
+          resourceId:null,instructions:null,maxSteps:null});
+      if (report.calls.length === 4 && tools.includes("skill"))
+        delta = call("cargar","skill",{name:"diagnostico-comercial"});
+      if (report.calls.length === 5) report.loaded = body.messages.some(m =>
+        m.role === "tool" && JSON.stringify(m).includes("Identifica el proceso prioritario"));
+    }
+    if (["approve","decline"].includes(report.phase) && tools.includes("revisarPropuesta"))
+      delta = call(report.phase,"revisarPropuesta",{version:"V1",propuesta:"Borrador V1"});
     const base = {id:"ficticio",object:"chat.completion.chunk",created:1,model:body.model};
     const parts = [
-      {...base,choices:[{index:0,delta:{role:"assistant",content:"FICTICIO"},finish_reason:null}]},
-      {...base,choices:[{index:0,delta:{},finish_reason:"stop"}],
+      {...base,choices:[{index:0,delta:{role:"assistant",...delta},finish_reason:null}]},
+      {...base,choices:[{index:0,delta:{},finish_reason:delta.tool_calls?"tool_calls":"stop"}],
        usage:{prompt_tokens:5,completion_tokens:1,total_tokens:6}}
     ];
     return new Response(parts.map(p=>"data: "+JSON.stringify(p)+"\n\n").join("")+
@@ -86,9 +110,57 @@ try {
     if (answer.trim() !== "FICTICIO" || finish !== "stop") throw new Error("stream");
   }
   if (report.calls.length !== 2) throw new Error("calls");
+  const memory = {resource:"studio-ficticio",thread:"studio-director"};
+  const director = mastra.getAgent("director");
+  async function consume(stream) {
+    const events = [];
+    for await (const part of stream.fullStream) events.push(part.type);
+    assert(!events.includes("error"));
+    return events;
+  }
+  report.phase = "delegation";
+  const events = await consume(await director.stream("Diagnóstico ficticio", {memory}));
+  assert(events.includes("tool-result") && report.loaded);
+  report.delegated = true;
+  for (const decision of ["approve","decline"]) {
+    report.phase = decision;
+    memory.thread = "studio-" + decision;
+    const pending = await director.stream("Revisar borrador ficticio", {memory});
+    assert((await consume(pending)).includes("tool-call-approval"));
+    const opts = {runId:pending.runId, toolCallId:decision, memory};
+    report.phase = decision + "-resume";
+    const resumed = decision === "approve" ? await director.approveToolCall(opts)
+                                          : await director.declineToolCall(opts);
+    await consume(resumed);
+  }
+  report.phase = "reopen";
+  await storage.close();
+  ({mastra} = await import("./src/mastra/index.ts?reopen"));
+  await mastra.getStorage().init();
+  for (const id of ["director","mafer","approve","decline"]) {
+    const mem = await mastra.getAgent(id === "mafer" ? id : "director").getMemory();
+    const {messages} = await mem.recall({threadId:"studio-"+id, resourceId:memory.resource});
+    const saved = JSON.stringify(messages);
+    assert(saved.includes("FICTICIO"));
+    if (id === "approve" || id === "decline") {
+      assert(saved.includes("Borrador V1"));
+      assert.equal(saved.includes("APROBADA EN SANDBOX"), id === "approve");
+      if (id === "decline") assert(/declined|rejected|denied/i.test(saved));
+    }
+    report[id] = "recovered";
+  }
+  await mastra.getStorage().close();
+  report.phase = "disabled";
+  delete process.env.AUTARKA_OFFICE_SANDBOX;
+  ({mastra} = await import("./src/mastra/index.ts?disabled"));
+  await mastra.getStorage().init();
+  await consume(await mastra.getAgent("mafer").stream("Consulta ficticia"));
+  await consume(await mastra.getAgent("director").stream("Consulta ficticia"));
+  assert.equal(report.disabled, 2);
   report.phase = "complete";
   report.status = "PASS";
 } catch(e) {
+  report.line = e.stack?.match(/eval1\]:(\d+)/)?.[1];
   report.error = ["Error","TypeError","AbortError","TimeoutError","SyntaxError"].includes(e?.name)?e.name:"unknown";
 } finally {
   if (mastra) {
@@ -96,13 +168,14 @@ try {
     catch { report.status = "STOP"; report.phase = "close"; }
   }
 }
+report.calls = report.calls.length;
 console.log("STUDIO_RESULT "+JSON.stringify(report));
 process.exitCode = report.status === "PASS" ? 0 : 1;
 """
         run = subprocess.run([str(node),"--input-type=module","-e",source],
                              env=env,capture_output=True,text=True,timeout=75)
         lines = [x for x in run.stdout.splitlines() if x.startswith("STUDIO_RESULT ")]
-        print(lines[-1] if lines else "STUDIO_RESULT: NO DISPONIBLE")
+        print(lines[-1] if lines else f"STUDIO_RESULT: STOP exit={run.returncode} tokio={'tokio' in run.stderr.lower()}")
         print("INFERENCIAS REALES: 0")
         sys.exit(run.returncode or int(not lines))
 except Exception as e:

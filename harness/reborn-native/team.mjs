@@ -17,7 +17,7 @@ const providerOptions = {
 };
 
 export function crearEquipo(apiKey, storage = new InMemoryStore(), perfil = {}) {
-  const skill = perfil.skill ?? prioridades;
+  const skills = perfil.skills ?? [perfil.skill ?? prioridades];
   const permiteSkill = perfil.permiteSkill ?? permitePrioridades;
   const model = { id: "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b", apiKey };
   const crearMemoria = () => new Memory({
@@ -31,7 +31,7 @@ export function crearEquipo(apiKey, storage = new InMemoryStore(), perfil = {}) 
     id: "mafer", name: "Mafer", description: perfil.descripcionMafer ?? "Ordena y actualiza tareas conservando sus prioridades.",
     instructions: perfil.instruccionesMafer ?? "Ordena las tareas por prioridad numérica ascendente. Devuelve cada nombre junto con su prioridad. Aplica las modificaciones más recientes a los datos anteriores, conserva las demás prioridades. Si faltan datos, indica cuáles.",
     model,
-    skills: context => permiteSkill(context) ? [skill] : [],
+    skills: context => permiteSkill(context) ? skills : [],
     ...(perfil.memoriaMafer ? { memory: crearMemoria() } : {}),
     defaultOptions: perfil.opcionesMafer ?? (context => ({
       ...(permiteSkill(context) ? {
@@ -48,6 +48,7 @@ export function crearEquipo(apiKey, storage = new InMemoryStore(), perfil = {}) 
     id: "director", name: "Director",
     instructions: perfil.instruccionesDirector ?? "Delega a Mafer la lista actual de tareas con sus prioridades y el ajuste solicitado. Usa el contexto de la conversación. La instrucción más reciente del usuario prevalece para los campos que modifica. Tras recibir el resultado, revísalo con la solicitud y devuelve la lista completa con sus prioridades. Si faltan datos, indícalo.",
     model, agents: { mafer },
+    ...(perfil.toolsDirector ? { tools: perfil.toolsDirector } : {}),
     ...(perfil.opcionesDirector ? { defaultOptions: perfil.opcionesDirector } : {}),
     memory: crearMemoria()
   });
