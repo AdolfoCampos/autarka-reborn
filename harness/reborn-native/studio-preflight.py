@@ -40,6 +40,7 @@ try:
         source = r"""
 import assert from "node:assert/strict";
 const report = {status:"STOP",phase:"config",agents:[],calls:[],error:null};
+const objetivo = "Reducir esperas ORQ-84";
 let mastra;
 try {
   globalThis.fetch = async (url, options) => {
@@ -54,6 +55,10 @@ try {
     if (!flags.destination || !flags.stream || !flags.thinkingDisabled)
       throw new Error("transport");
     const tools = body.tools?.map(t => t.function.name) ?? [];
+    report.tokens ??= [];
+    report.tokens.push(body.max_tokens ?? body.max_completion_tokens ?? null);
+    assert.equal(report.tokens.at(-1), 2048);
+    assert(!tools.includes("process_single_item_agent"));
     const input = JSON.stringify(body.messages);
     const call = (id,name,args) => ({tool_calls:[{index:0,id,type:"function",
       function:{name,arguments:JSON.stringify(args)}}]});
@@ -66,6 +71,16 @@ try {
           assert(input.includes(skill));
       }
     }
+    if (report.phase === "working" && !report.writeRequested) {
+      assert(tools.includes("updateWorkingMemory"));
+      report.writeRequested = true;
+      delta = call("encargo","updateWorkingMemory",{memory:"# Objetivo: "+objetivo});
+    }
+    if (report.phase === "missing" && !report.injected) {
+      report.injected = true;
+      delta = call("ausente","process_single_item_agent",{});
+    }
+    if (report.phase === "continue") report.context = input.includes(objetivo);
     if (report.phase === "disabled") {
       assert(!tools.includes("skill") && !tools.includes("revisarPropuesta"));
       assert(!input.includes("diagnostico-comercial"));
@@ -73,14 +88,16 @@ try {
     }
     if (report.phase === "delegation") {
       if (report.calls.length === 3 && tools.includes("agent-mafer"))
-        delta = call("delegar","agent-mafer",{prompt:"Diagnóstico ficticio",threadId:null,
+        delta = call("delegar","agent-mafer",{prompt:"Diagnóstico ficticio: "+objetivo,threadId:null,
           resourceId:null,instructions:null,maxSteps:null});
-      if (report.calls.length === 4 && tools.includes("skill"))
+      if (report.calls.length === 4 && tools.includes("skill") && input.includes(objetivo))
         delta = call("cargar","skill",{name:"diagnostico-comercial"});
       if (report.calls.length === 5) report.loaded = body.messages.some(m =>
         m.role === "tool" && JSON.stringify(m).includes("Identifica el proceso prioritario"));
     }
-    if (["approve","decline"].includes(report.phase) && tools.includes("revisarPropuesta"))
+    if (report.phase === "present") delta = {content:"Borrador V1"};
+    if (["approve","decline"].includes(report.phase) && tools.includes("revisarPropuesta") &&
+        body.messages.some(m => m.role === "assistant" && JSON.stringify(m).includes("Borrador V1")))
       delta = call(report.phase,"revisarPropuesta",{version:"V1",propuesta:"Borrador V1"});
     const base = {id:"ficticio",object:"chat.completion.chunk",created:1,model:body.model};
     const parts = [
@@ -99,6 +116,9 @@ try {
     report.phase = id;
     const agent = mastra.getAgent(id);
     if (!agent || !(await agent.getMemory())) throw new Error("agent-memory");
+    const {modelSettings, maxSteps} = await agent.getDefaultOptions();
+    assert.deepEqual([modelSettings.maxOutputTokens, modelSettings.timeout.totalMs,
+      modelSettings.maxRetries, maxSteps], [2048,90000,0,id === "director" ? 3 : 2]);
     const stream = await agent.stream("Di FICTICIO.", {
       memory:{resource:"studio-ficticio",thread:"studio-"+id}
     });
@@ -119,12 +139,19 @@ try {
     return events;
   }
   report.phase = "delegation";
-  const events = await consume(await director.stream("Diagnóstico ficticio", {memory}));
+  const events = await consume(await director.stream("Diagnóstico ficticio: "+objetivo, {memory}));
   assert(events.includes("tool-result") && report.loaded);
   report.delegated = true;
+  report.phase = "working";
+  await consume(await director.stream("Conserva el objetivo del encargo", {memory}));
+  assert(report.writeRequested);
   for (const decision of ["approve","decline"]) {
-    report.phase = decision;
     memory.thread = "studio-" + decision;
+    report.phase = "present";
+    const draft = await director.stream("Presenta el borrador", {memory});
+    assert(!(await consume(draft)).includes("tool-call-approval"));
+    assert.equal(await draft.text, "Borrador V1");
+    report.phase = decision;
     const pending = await director.stream("Revisar borrador ficticio", {memory});
     assert((await consume(pending)).includes("tool-call-approval"));
     const opts = {runId:pending.runId, toolCallId:decision, memory};
@@ -149,6 +176,26 @@ try {
     }
     report[id] = "recovered";
   }
+  report.phase = "isolation";
+  const reopened = mastra.getAgent("director");
+  const mem = await reopened.getMemory();
+  const read = threadId => mem.getWorkingMemory({threadId,resourceId:memory.resource});
+  assert((await read("studio-director"))?.includes(objetivo));
+  assert(!(await read("studio-approve"))?.includes(objetivo));
+  report.isolated = true;
+  memory.thread = "studio-director";
+  report.phase = "missing";
+  const failed = await reopened.stream("Ensayo offline de herramienta ausente", {memory});
+  const eventsAfter = [];
+  for await (const part of failed.fullStream) eventsAfter.push(part.type);
+  report.synthetic = {steps:(await failed.steps)?.length ?? null,
+    error:eventsAfter.includes("error"),toolError:eventsAfter.includes("tool-error"),
+    finish:await failed.finishReason};
+  report.phase = "continue";
+  const next = await reopened.stream("Retoma el objetivo", {memory});
+  await consume(next);
+  assert(report.injected && report.synthetic.toolError && report.context && await next.finishReason === "stop");
+  assert.equal(await next.text,"FICTICIO");
   await mastra.getStorage().close();
   report.phase = "disabled";
   delete process.env.AUTARKA_OFFICE_SANDBOX;
@@ -157,6 +204,7 @@ try {
   await consume(await mastra.getAgent("mafer").stream("Consulta ficticia"));
   await consume(await mastra.getAgent("director").stream("Consulta ficticia"));
   assert.equal(report.disabled, 2);
+  report.tokens = [...new Set(report.tokens)];
   report.phase = "complete";
   report.status = "PASS";
 } catch(e) {

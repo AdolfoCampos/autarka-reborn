@@ -20,11 +20,11 @@ export function crearEquipo(apiKey, storage = new InMemoryStore(), perfil = {}) 
   const skills = perfil.skills ?? [perfil.skill ?? prioridades];
   const permiteSkill = perfil.permiteSkill ?? permitePrioridades;
   const model = { id: "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b", apiKey };
-  const crearMemoria = () => new Memory({
+  const crearMemoria = (workingMemory = { enabled: false }) => new Memory({
     storage,
     options: {
       lastMessages: 6, generateTitle: false, semanticRecall: false,
-      workingMemory: { enabled: false }, observationalMemory: false
+      workingMemory, observationalMemory: false
     }
   });
   const mafer = new Agent({
@@ -50,7 +50,7 @@ export function crearEquipo(apiKey, storage = new InMemoryStore(), perfil = {}) 
     model, agents: { mafer },
     ...(perfil.toolsDirector ? { tools: perfil.toolsDirector } : {}),
     ...(perfil.opcionesDirector ? { defaultOptions: perfil.opcionesDirector } : {}),
-    memory: crearMemoria()
+    memory: crearMemoria(perfil.memoriaEncargo)
   });
   return { director, mafer };
 }
