@@ -18,3 +18,5 @@ const perfil = {
 export function crearEquipoProduccion(apiKey, archivo) {
   return crearEquipoLocal(apiKey, archivo, perfil);
 }
+
+export const skillProduccion = perfil.skill;
