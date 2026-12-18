@@ -53,7 +53,7 @@ Abrir http://127.0.0.1:4111/agents únicamente si escucha en loopback y en ese p
 |---|---|
 | 1 y 10 · Navegador y control local | Captura previa de #56 con ambos agentes. CLI dev comprobada con --help. Arranque y reinicio de esta revisión en WSL pendientes. |
 | 2 y 3 · Conversación e identidad | Ambos streams incluyen la identidad autorizada. Nemotron real, calidad y conocimiento efectivo pendientes. |
-| 4 y 5 · Encargo y delegación | Director puede responder o delegar. Mafer puede elegir diagnóstico, producción, calidad o entrega. El transporte ficticio provocó agent-mafer y la carga comercial. Verificar en Studio qué pasos se muestran. La selección autónoma queda pendiente. |
+| 4 y 5 · Encargo y delegación | Director puede responder o delegar. Mafer puede elegir formación y las competencias internas de diagnóstico, producción, calidad o entrega. El transporte ficticio provocó agent-mafer y la carga comercial. Verificar en Studio qué pasos se muestran. La selección autónoma queda pendiente. |
 | 6 · Propuesta | Historial LibSQL y control Copy message identificado en los archivos de Studio. Alternativa mínima para guardar un Markdown local, copiar el mensaje y guardarlo en un editor. Exportación documental directa sin acreditar. |
 | 7 y 8 · Cambios y continuidad | Reutilizar el mismo hilo del agente. Se recuperaron mensajes al cerrar y reabrir LibSQL. Ventana de seis mensajes, sin garantía de recordar versiones antiguas ni de compartir chats independientes. En sandbox, usar un hilo de Director por encargo. Edición conversacional autónoma pendiente. |
 | 9 · Decisión | Director solicita revisarPropuesta. Revisar texto y versión de la llamada antes de decidir. El SDK suspende y admite approveToolCall y declineToolCall. Ambas decisiones finales persistieron en hilos separados. Studio incluye manejo de aprobación y rechazo, pendiente verificar los controles en pantalla y la reanudación tras reinicio en espera. Solo decide sobre ese texto, sin envío, liberación ni autorización operativa. |
@@ -64,7 +64,7 @@ Los controles identificados en los archivos de Studio no demuestran interacción
 
 Reproducir con el bloque offline anterior. El SDK resuelve 2048 tokens de salida, timeout.totalMs de 90000 y cero reintentos en ambos agentes. Core 1.89.0 compone el presupuesto de ejecución con una señal de cancelación (execution-fence, timeoutTotalMs). El timeout no es un campo enviado a NVIDIA. No se midió expiración real ni se garantiza un plazo independiente por paso o por delegado. Las 19 solicitudes sintéticas de stream, incluida delegación y reanudación, llevaron 2048 tokens. Studio puede sobrescribir opciones. Director conserva tres pasos y Mafer dos. Actualizar memoria y delegar consumen pasos, por lo que conviene separar revisión y decisión.
 
-Solo Director mantiene Working Memory por hilo en sandbox. El doble solicita updateWorkingMemory y pasa el objetivo explícito a Mafer. Tras cerrar y reabrir LibSQL se verifica el objetivo mediante getWorkingMemory y su ausencia en otro hilo del mismo recurso. Se comprueba también el turno posterior al error. La ventana de seis mensajes puede contribuir al contexto. No se acreditan reinicio del proceso Studio, actualización autónoma ni aislamiento de usuarios. Mafer conserva su historial y las cuatro competencias profesionales. Director coordina y revisa sin duplicar esas Skills. Las pautas de entrevista, corrección y versión son instrucciones de comportamiento. El doble presenta V1 antes de pedir decisión en otro turno y prueba ambos desenlaces. La herramienta no verifica por sí sola la igualdad con el texto mostrado. Comparar versión y contenido antes de decidir.
+Solo Director mantiene Working Memory por hilo en sandbox. El doble solicita updateWorkingMemory y pasa el objetivo explícito a Mafer. Tras cerrar y reabrir LibSQL se verifica el objetivo mediante getWorkingMemory y su ausencia en otro hilo del mismo recurso. Se comprueba también el turno posterior al error. La ventana de seis mensajes puede contribuir al contexto. No se acreditan reinicio del proceso Studio, actualización autónoma ni aislamiento de usuarios. Mafer conserva su historial y las cuatro competencias previas como apoyo interno. Director coordina y revisa sin duplicar esas Skills. Las pautas de entrevista, corrección y versión son instrucciones de comportamiento. El doble presenta V1 antes de pedir decisión en otro turno y prueba ambos desenlaces. La herramienta no verifica por sí sola la igualdad con el texto mostrado. Comparar versión y contenido antes de decidir.
 
 ### F02 sin causa confirmada
 
@@ -73,3 +73,17 @@ En harness, buscar con `grep -rlF process_single_item_agent node_modules --inclu
 ### Conocimiento gobernado, solo candidato
 
 Core declara Workspace.index(path, content, {metadata}) y Workspace.search con BM25 local (workspace/workspace.d.ts). Previa autorización, separar corpus por acceso, aceptar solo extractos aprobados y saneados con fuente, versión y vigencia, y recuperar únicamente del corpus permitido para el puesto. Verificar persistencia y retirada antes de adoptarlo. Sin habilitar Workspace, ingerir CAMPO-001, consultar LAB ni conceder herramientas de escritura.
+
+## #58 · Formación interna de Mafer
+
+[FORMACIÓN v0.1](FORMACION.md) se aplica con una Skill nueva, `formacion-empresarial`. En sandbox, Director coordina internamente con el dueño y Mafer propone formación de empleados digitales. El encargo de práctica es diseñar un programa para una futura Recepcionista. El programa debe incluir seis capas, ejemplos contrastados, casos inéditos separados de la práctica, rúbrica y mejora supervisada. No se registró un tercer agente. Las claves de evaluación de #57 quedan fuera del contexto.
+
+Desde `harness`, con las versiones fijadas, ejecutar únicamente la comprobación focal
+
+```bash
+python3 -B reborn-native/studio-preflight.py "$(command -v node)" mafer
+```
+
+Resultado esperado con red bloqueada y base temporal, `status=PASS`, agentes director y mafer, seis solicitudes y cuatro indicadores de formación verdaderos. Cuatro solicitudes recorren la delegación, la selección de Skill, la entrega a Director y su revisión. Una quinta recupera el trabajo en el mismo hilo tras comprobarlo con recall. La sexta confirma que el perfil sin sandbox no ofrece la Skill ni decisión a Mafer. Se comprueba la separación de herramientas en el transporte, sin simular autenticación del dueño.
+
+El doble de transporte determina las llamadas y los textos. Esta evidencia acredita el recorrido técnico. La calidad del programa, el criterio autónomo, la aceptación del puesto y la eficacia pedagógica requieren revisión humana. Sin cambios automáticos ni acreditación por puntuación.

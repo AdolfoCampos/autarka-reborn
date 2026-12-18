@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 
+if len(sys.argv) not in (2, 3) or sys.argv[2:] not in ([], ["mafer"]):
+    sys.exit("Uso: studio-preflight.py NODE [mafer]")
 node = Path(sys.argv[1]).resolve()
 root = Path.cwd()
 phase = "versiones"
@@ -42,6 +44,7 @@ import assert from "node:assert/strict";
 const report = {status:"STOP",phase:"config",agents:[],calls:[],error:null};
 const objetivo = "Reducir esperas ORQ-84";
 let mastra;
+const foco = process.argv[1] === "mafer" ? await import("./reborn-native/test-instructora.mjs") : null;
 try {
   globalThis.fetch = async (url, options) => {
     const req = new Request(url,options);
@@ -99,6 +102,7 @@ try {
     if (["approve","decline"].includes(report.phase) && tools.includes("revisarPropuesta") &&
         body.messages.some(m => m.role === "assistant" && JSON.stringify(m).includes("Borrador V1")))
       delta = call(report.phase,"revisarPropuesta",{version:"V1",propuesta:"Borrador V1"});
+    if (foco) delta = foco.responder({body, tools, call, report});
     const base = {id:"ficticio",object:"chat.completion.chunk",created:1,model:body.model};
     const parts = [
       {...base,choices:[{index:0,delta:{role:"assistant",...delta},finish_reason:null}]},
@@ -112,6 +116,10 @@ try {
   report.phase = "storage";
   const storage = mastra.getStorage();
   await storage.init();
+  if (foco) await foco.probar(mastra, report);
+  else await comprobarStudio();
+
+  async function comprobarStudio() {
   for (const id of ["director","mafer"]) {
     report.phase = id;
     const agent = mastra.getAgent(id);
@@ -204,6 +212,7 @@ try {
   await consume(await mastra.getAgent("mafer").stream("Consulta ficticia"));
   await consume(await mastra.getAgent("director").stream("Consulta ficticia"));
   assert.equal(report.disabled, 2);
+  }
   report.tokens = [...new Set(report.tokens)];
   report.phase = "complete";
   report.status = "PASS";
@@ -220,7 +229,7 @@ report.calls = report.calls.length;
 console.log("STUDIO_RESULT "+JSON.stringify(report));
 process.exitCode = report.status === "PASS" ? 0 : 1;
 """
-        run = subprocess.run([str(node),"--input-type=module","-e",source],
+        run = subprocess.run([str(node),"--input-type=module","-e",source,*sys.argv[2:]],
                              env=env,capture_output=True,text=True,timeout=75)
         lines = [x for x in run.stdout.splitlines() if x.startswith("STUDIO_RESULT ")]
         print(lines[-1] if lines else f"STUDIO_RESULT: STOP exit={run.returncode} tokio={'tokio' in run.stderr.lower()}")
