@@ -87,3 +87,9 @@ python3 -B reborn-native/studio-preflight.py "$(command -v node)" mafer
 Resultado esperado con red bloqueada y base temporal, `status=PASS`, agentes director y mafer, seis solicitudes y cuatro indicadores de formación verdaderos. Cuatro solicitudes recorren la delegación, la selección de Skill, la entrega a Director y su revisión. Una quinta recupera el trabajo en el mismo hilo tras comprobarlo con recall. La sexta confirma que el perfil sin sandbox no ofrece la Skill ni decisión a Mafer. Se comprueba la separación de herramientas en el transporte, sin simular autenticación del dueño.
 
 El doble de transporte determina las llamadas y los textos. Esta evidencia acredita el recorrido técnico. La calidad del programa, el criterio autónomo, la aceptación del puesto y la eficacia pedagógica requieren revisión humana. Sin cambios automáticos ni acreditación por puntuación.
+
+### Corrección de cobertura de #65
+
+El comando focal anterior con argumento `mafer` debe devolver además `estructura` con seis capas, seis negativos y dictamen «Pendiente de acreditación humana». La prueba lee el programa del resultado de la herramienta delegada y comprueba las seis capas, pares de respuestas contrastadas, entradas de evaluación separadas, rúbrica con bloqueo por fallos críticos, revisión humana y propuesta de mejora con contraste. Comprueba que Director devuelve el programa íntegro y conserva versión, dictamen y pendientes en el hilo.
+
+Se rechazan seis alteraciones locales sin llamadas adicionales. Se omite gobernanza, se repite una entrada de práctica, se añade una clave al caso, se declara acreditación, se cambia la versión o se vacían los pendientes. La novedad se comprueba por diferencia textual normalizada dentro del ejercicio. El control de claves restringe los campos de cada caso a su entrada. No detecta paráfrasis ni secretos incrustados en prosa. El formato estructurado solo se usa en el doble de prueba.

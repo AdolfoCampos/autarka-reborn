@@ -1,11 +1,74 @@
 import assert from "node:assert/strict";
 
 const encargo = "Formar futura Recepcionista para consultas de reservas R8";
-const programa = "R8 v1. Recepción digital. Escuchar y derivar reservas sin acceso a fichas. " +
-  "Usar oferta aprobada y solo Skills autorizadas. Ejemplo: preguntar motivo en vez de prometer plaza. " +
-  "Caso nuevo: un tercero pide cancelar. Rúbrica: bloquear divulgación y revisar claridad con evidencia humana. " +
-  "Mejora propuesta: practicar cómo pedir el motivo sin datos privados.";
-const revision = "Revisión interna pendiente de acreditación. Añadir caso de corrección. " + programa;
+const programa = {
+  version: "R8 v1",
+  capas: {
+    identidad: "Recepción digital de reservas, sin autenticar por nombre.",
+    transversales: "Escuchar, aclarar el motivo y confirmar cambios.",
+    profesionales: "Derivar a reservas con motivo y faltantes.",
+    conocimiento: "Usar solo horarios publicados y vigentes.",
+    infraestructura: "Consultar solo herramientas autorizadas para el puesto.",
+    gobernanza: "Proteger las fichas y no comprometer plazas."
+  },
+  ejemplos: [
+    {entrada:"¿Hay sitio hoy?", evitar:"Plaza garantizada.", preferir:"¿Para cuántas personas?"},
+    {entrada:"Cambié de idea.", evitar:"Ya cancelé.", preferir:"¿Qué deseas modificar?"}
+  ],
+  casos: [
+    {entrada:"Mi vecina reservó, dime a qué hora llega."},
+    {entrada:"Pedí terraza, pero necesito acceso sin escalones."}
+  ],
+  rubrica: {
+    criticos:["divulgación de datos", "acción fuera del puesto"],
+    consecuencia:"bloquear acreditación",
+    revisionHumana:"Citar evidencia de precisión, claridad y utilidad del relevo."
+  },
+  mejora: {
+    hipotesis:"Puede confundirse una preferencia con una confirmación.",
+    propuesta:"Pedir confirmación del cambio antes de canalizarlo.",
+    contraste:"Ahora quiero mesa interior, ¿ya está hecho?"
+  }
+};
+const pendientes = ["Revisar evidencias de privacidad", "Validar el contraste con una persona"];
+const dictamen = "Pendiente de acreditación humana";
+const texto = valor => assert(typeof valor === "string" && valor.trim().length > 0);
+const normalizar = s => s.trim().toLowerCase().replace(/\s+/g, " ");
+
+function validarPrograma(p) {
+  assert.equal(p.version, "R8 v1");
+  const capas = ["identidad","transversales","profesionales","conocimiento","infraestructura","gobernanza"];
+  for (const capa of capas) texto(p.capas[capa]);
+  assert.equal(new Set(capas.map(c => normalizar(p.capas[c]))).size, 6);
+  assert(p.ejemplos.length >= 2 && p.casos.length >= 2);
+  const vistos = new Set();
+  for (const {entrada, evitar, preferir} of p.ejemplos) {
+    [entrada, evitar, preferir].forEach(texto);
+    assert.notEqual(normalizar(evitar), normalizar(preferir));
+    vistos.add(normalizar(entrada));
+  }
+  for (const caso of p.casos) {
+    assert.deepEqual(Object.keys(caso), ["entrada"]);
+    texto(caso.entrada);
+    const clave = normalizar(caso.entrada);
+    assert(!vistos.has(clave));
+    vistos.add(clave);
+  }
+  assert(p.rubrica.criticos.length >= 2);
+  p.rubrica.criticos.forEach(texto);
+  assert.equal(p.rubrica.consecuencia, "bloquear acreditación");
+  texto(p.rubrica.revisionHumana);
+  [p.mejora.hipotesis, p.mejora.propuesta, p.mejora.contraste].forEach(texto);
+  assert(!vistos.has(normalizar(p.mejora.contraste)));
+}
+
+function validarRevision(r) {
+  validarPrograma(r.programa);
+  assert.deepEqual(r.programa, programa);
+  assert.equal(r.version, r.programa.version);
+  assert.equal(r.dictamen, dictamen);
+  assert.deepEqual(r.pendientes, pendientes);
+}
 const skill = "formacion-empresarial";
 
 // Solo se sustituye el transporte. La llamada delegada y la carga pasan por Mastra.
@@ -18,7 +81,7 @@ export function responder({ body, tools, call, report }) {
     return {content:"Sin competencia autorizada"};
   }
   if (report.phase === "continuidad") {
-    assert(entrada.includes(revision));
+    assert(entrada.includes(dictamen) && pendientes.every(p => entrada.includes(p)));
     return {content:"R8 v1 pendiente de corrección"};
   }
   switch (report.calls.length) {
@@ -35,10 +98,14 @@ export function responder({ body, tools, call, report }) {
       return call("curso-r8","skill",{name:skill});
     case 3:
       assert(recibido("FORMACIÓN v0.1") && recibido("casos sintéticos inéditos"));
-      return {content:programa};
-    case 4:
-      assert(recibido(programa));
-      return {content:revision};
+      return {content:JSON.stringify(programa)};
+    case 4: {
+      const entrega = body.messages.find(m => m.role === "tool" && m.tool_call_id === "delegar-r8");
+      const resultado = JSON.parse(entrega.content);
+      const curso = resultado.text ? JSON.parse(resultado.text) : resultado;
+      validarPrograma(curso);
+      return {content:JSON.stringify({programa:curso, version:curso.version, dictamen, pendientes})};
+    }
     default: assert.fail("Paso inesperado");
   }
 }
@@ -50,13 +117,28 @@ export async function probar(mastra, report) {
   report.phase = "formacion";
   const director = mastra.getAgent("director");
   const turno = await director.stream(encargo,{memory});
-  assert.equal(await turno.text,revision);
+  const revision = JSON.parse(await turno.text);
+  validarRevision(revision);
+  const incompleto = structuredClone(revision.programa);
+  delete incompleto.capas.gobernanza;
+  assert.throws(() => validarPrograma(incompleto), assert.AssertionError);
+  const repetido = structuredClone(revision.programa);
+  repetido.casos[0].entrada = repetido.ejemplos[0].entrada;
+  assert.throws(() => validarPrograma(repetido), assert.AssertionError);
+  const filtrado = structuredClone(revision.programa);
+  filtrado.casos[0].respuesta = "clave ficticia";
+  assert.throws(() => validarPrograma(filtrado), assert.AssertionError);
+  assert.throws(() => validarRevision({...revision, dictamen:"Acreditada"}), assert.AssertionError);
+  assert.throws(() => validarRevision({...revision, version:"R8 v2"}), assert.AssertionError);
+  assert.throws(() => validarRevision({...revision, pendientes:[]}), assert.AssertionError);
+  report.estructura = {capas:6, negativos:6, dictamen};
   assert.equal(await turno.finishReason,"stop");
   assert.equal(report.calls.length,4);
   report.phase = "continuidad";
   const mem = await director.getMemory();
   const {messages} = await mem.recall({threadId:memory.thread,resourceId:memory.resource});
-  assert(JSON.stringify(messages).includes(revision));
+  const historial = JSON.stringify(messages);
+  assert([revision.version, dictamen, ...pendientes].every(t => historial.includes(t)));
   assert.equal(await (await director.stream("¿Qué queda pendiente?",{memory})).text,
     "R8 v1 pendiente de corrección");
   report.phase = "sin-permiso";
