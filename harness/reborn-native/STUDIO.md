@@ -84,7 +84,7 @@ Desde `harness`, con las versiones fijadas, ejecutar únicamente la comprobació
 python3 -B reborn-native/studio-preflight.py "$(command -v node)" mafer
 ```
 
-Resultado esperado con red bloqueada y base temporal, `status=PASS`, agentes director y mafer, seis solicitudes y cuatro indicadores de formación verdaderos. Cuatro solicitudes recorren la delegación, la selección de Skill, la entrega a Director y su revisión. Una quinta recupera el trabajo en el mismo hilo tras comprobarlo con recall. La sexta confirma que el perfil sin sandbox no ofrece la Skill ni decisión a Mafer. Se comprueba la separación de herramientas en el transporte, sin simular autenticación del dueño.
+Resultado histórico de #58 con red bloqueada y base temporal, `status=PASS`, agentes director y mafer, seis solicitudes y cuatro indicadores de formación verdaderos. Cuatro solicitudes recorren la delegación, la selección de Skill, la entrega a Director y su revisión. Una quinta recupera el trabajo en el mismo hilo tras comprobarlo con recall. La sexta confirma que el perfil sin sandbox no ofrece la Skill ni decisión a Mafer. Se comprueba la separación de herramientas en el transporte, sin simular autenticación del dueño.
 
 El doble de transporte determina las llamadas y los textos. Esta evidencia acredita el recorrido técnico. La calidad del programa, el criterio autónomo, la aceptación del puesto y la eficacia pedagógica requieren revisión humana. Sin cambios automáticos ni acreditación por puntuación.
 
@@ -93,3 +93,28 @@ El doble de transporte determina las llamadas y los textos. Esta evidencia acred
 El comando focal anterior con argumento `mafer` debe devolver además `estructura` con seis capas, seis negativos y dictamen «Pendiente de acreditación humana». La prueba lee el programa del resultado de la herramienta delegada y comprueba las seis capas, pares de respuestas contrastadas, entradas de evaluación separadas, rúbrica con bloqueo por fallos críticos, revisión humana y propuesta de mejora con contraste. Comprueba que Director devuelve el programa íntegro y conserva versión, dictamen y pendientes en el hilo.
 
 Se rechazan seis alteraciones locales sin llamadas adicionales. Se omite gobernanza, se repite una entrada de práctica, se añade una clave al caso, se declara acreditación, se cambia la versión o se vacían los pendientes. La novedad se comprueba por diferencia textual normalizada dentro del ejercicio. El control de claves restringe los campos de cada caso a su entrada. No detecta paráfrasis ni secretos incrustados en prosa. El formato estructurado solo se usa en el doble de prueba.
+
+## #59 · Estabilización offline de CAMPO-003
+
+[Intento 01](https://github.com/AdolfoCampos/autarka-reborn/issues/59#issuecomment-7891982823) · [Encargo](https://github.com/AdolfoCampos/autarka-reborn/issues/59#issuecomment-7892005515)
+
+En el código de e1ab012, el diagnóstico de una solicitud sintética a la salida del SDK mostró selección automática y tres herramientas disponibles para Director. agent-mafer describía formación y requería prompt. También estaban disponibles updateWorkingMemory y revisarPropuesta. En el mismo contexto aparecían «Cliente y objetivo» y «confirma el objetivo». Son indicaciones ambiguas para el canal interno. No hay traza de herramientas del intento real que permita atribuir el fallo a esas indicaciones, al modelo o a los pasos.
+
+El perfil distingue el rol de dueño de la identidad autenticada, permite avanzar en trabajo interno y explicita cuándo delegar y cómo revisar. Las decisiones humanas conservan su barrera. La plantilla se aplica al contexto nuevo y no migra memorias previas.
+
+### Reproducción focal
+
+Desde `harness` con Node 24.22.3 y dependencias instaladas, ejecutar
+
+```bash
+python3 -B reborn-native/studio-preflight.py "$(command -v node)" mafer
+```
+
+Resultado observado con red bloqueada, Core 1.89.0, Memory 1.44.0 y LibSQL 1.34.0. PASS, 13 solicitudes ficticias, cero inferencias reales. Este comando amplía el anterior de #58 y conserva los seis negativos estructurales.
+
+- Consulta simple en hilo aparte, un paso y selección auto. La declaración de nombre no concede autoridad.
+- Formación, carga de Skill, revisión y continuidad. En la corrección del mismo hilo se recuperan objetivo y versión, se comprueba la escritura de memoria y se transmite el ajuste a Mafer. Director recibe la deficiencia y devuelve v2 pendiente de acreditación.
+- Tres pasos de Director para memoria, delegación y revisión. Mafer mantiene dos. Sin margen demostrado para otra iteración en ese turno. Se conservan 2048 tokens, 90000 ms y cero reintentos.
+- La decisión explícita se suspende en tool-call-approval sin ejecutar la herramienta. Mafer sin sandbox sigue sin Skill ni decisión.
+
+El doble decide textos y llamadas. Solo se acredita configuración y recorrido, sin asignar puntos a los 23 criterios reales. Identidad social, pertinencia, iniciativa, revisión crítica y ausencia de invenciones siguen pendientes de observación espontánea autorizada. Si persiste el bloqueo, aplicar el protocolo de desviación antes de añadir cambios.
