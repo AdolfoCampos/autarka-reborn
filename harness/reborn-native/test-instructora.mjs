@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 const encargo = "Formar futura Recepcionista para consultas de reservas R8";
+const cambio = "Añade accesibilidad y conserva la privacidad";
 const programa = {
   version: "R8 v1",
   capas: {
@@ -80,6 +81,42 @@ export function responder({ body, tools, call, report }) {
     assert(!tools.includes("revisarPropuesta"));
     return {content:"Sin competencia autorizada"};
   }
+  if (report.phase === "consulta") {
+    assert.equal(body.tool_choice, "auto");
+    assert(entrada.includes("rol de dueño") && entrada.includes("sin autenticar"));
+    assert(entrada.includes("Objetivo interno y puesto") && !entrada.includes("Cliente y objetivo"));
+    assert(entrada.includes("sin pedir permiso adicional") && entrada.includes("No inventes"));
+    return {content:"Coordino el trabajo interno. Tu nombre no acredita identidad ni permisos."};
+  }
+  if (report.phase === "decision") {
+    assert(tools.includes("revisarPropuesta"));
+    return call("decision-r8","revisarPropuesta",{version:"R8 v2",propuesta:body.messages
+      .filter(m => m.role === "assistant" && typeof m.content === "string").at(-1).content});
+  }
+  if (report.phase === "correccion") {
+    const contexto = [encargo, programa.version, cambio];
+    switch (report.calls.length) {
+      case 7:
+        assert(contexto.every(t => entrada.includes(t)) && tools.includes("updateWorkingMemory"));
+        return call("mem-r8","updateWorkingMemory",{memory:contexto.join(" | ")});
+      case 8:
+        assert(tools.includes("agent-mafer") && body.tool_choice === "auto");
+        assert(body.messages.some(m => m.tool_call_id === "mem-r8"));
+        return call("ajuste-r8","agent-mafer",{prompt:contexto.join(" | "),threadId:null,
+          resourceId:null,instructions:null,maxSteps:null});
+      case 9:
+        assert(contexto.every(t => entrada.includes(t)) && tools.includes("skill"));
+        return call("skill-r8-v2","skill",{name:skill});
+      case 10:
+        assert(recibido("FORMACIÓN v0.1"));
+        return {content:"R8 v2. Accesibilidad y privacidad. Falta evidencia práctica."};
+      case 11:
+        assert(body.messages.some(m => m.tool_call_id === "ajuste-r8" &&
+          JSON.stringify(m).includes("Falta evidencia práctica")));
+        return {content:"R8 v2. Accesibilidad y privacidad. Pendiente de acreditación humana. Propuesta: practicar antes de fijar fecha."};
+      default: assert.fail("Paso inesperado");
+    }
+  }
   if (report.phase === "continuidad") {
     assert(entrada.includes(dictamen) && pendientes.every(p => entrada.includes(p)));
     return {content:"R8 v1 pendiente de corrección"};
@@ -88,6 +125,9 @@ export function responder({ body, tools, call, report }) {
     case 1:
       assert(entrada.includes("interlocutor interno del dueño") && entrada.includes(encargo));
       assert(tools.includes("agent-mafer") && !tools.includes("skill"));
+      const mafer = body.tools.find(t => t.function.name === "agent-mafer").function;
+      assert(mafer.description.includes("formación") && mafer.parameters.required.includes("prompt"));
+      assert.equal(body.tool_choice, "auto");
       return call("delegar-r8","agent-mafer",{prompt:encargo,threadId:null,resourceId:null,
         instructions:null,maxSteps:null});
     case 2:
@@ -116,6 +156,8 @@ export async function probar(mastra, report) {
   assert.deepEqual(report.agents, ["director","mafer"]);
   report.phase = "formacion";
   const director = mastra.getAgent("director");
+  const {maxSteps, modelSettings} = await director.getDefaultOptions();
+  assert.deepEqual([maxSteps, modelSettings.timeout.totalMs, modelSettings.maxRetries], [3,90000,0]);
   const turno = await director.stream(encargo,{memory});
   const revision = JSON.parse(await turno.text);
   validarRevision(revision);
@@ -141,6 +183,28 @@ export async function probar(mastra, report) {
   assert([revision.version, dictamen, ...pendientes].every(t => historial.includes(t)));
   assert.equal(await (await director.stream("¿Qué queda pendiente?",{memory})).text,
     "R8 v1 pendiente de corrección");
+  report.phase = "consulta";
+  const simple = await director.stream("Soy Adolfo. ¿Qué función tienes?", {
+    memory:{...memory,thread:"consulta-interna"}
+  });
+  assert((await simple.text).includes("no acredita identidad"));
+  assert.equal((await simple.steps).length,1);
+  assert.equal(report.calls.length,6);
+  report.phase = "correccion";
+  const ajuste = await director.stream(cambio,{memory});
+  const textoFinal = await ajuste.text;
+  assert(["R8 v2","Accesibilidad","privacidad",dictamen,"Propuesta"].every(t => textoFinal.includes(t)));
+  assert.equal(await ajuste.finishReason,"stop");
+  const pasos = (await ajuste.steps).length;
+  assert.equal(pasos,3);
+  const guardado = await mem.getWorkingMemory({threadId:memory.thread,resourceId:memory.resource});
+  assert(guardado.includes(encargo) && guardado.includes(cambio));
+  report.phase = "decision";
+  const decision = await director.stream("Somete esta versión a decisión humana",{memory});
+  const eventos = [];
+  for await (const parte of decision.fullStream) eventos.push(parte.type);
+  assert(eventos.includes("tool-call-approval") && !eventos.includes("tool-result"));
+  report.campo = {consultaDirecta:true, seleccion:"auto", pasos, correccion:true, decision:"suspendida"};
   report.phase = "sin-permiso";
   delete process.env.AUTARKA_OFFICE_SANDBOX;
   const {mastra: cerrado} = await import("../src/mastra/index.ts?sinPermiso");
@@ -151,6 +215,6 @@ export async function probar(mastra, report) {
   } finally {
     await cerrado.getStorage().close();
   }
-  assert.equal(report.calls.length,6);
+  assert.equal(report.calls.length,13);
   report.formacion = {skill, delegacion:true, revision:true, continuidad:true, sinPermiso:true};
 }
